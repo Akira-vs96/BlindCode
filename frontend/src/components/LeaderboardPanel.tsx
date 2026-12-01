@@ -3,6 +3,7 @@ import { Trophy, RefreshCw, Sparkles, Database, HardDrive } from 'lucide-react';
 import { api } from '../lib/api';
 import { getBestGuestRun } from '../lib/guestStorage';
 import { CATEGORIES, TRACKS, getTrackMeta } from '../lib/tracks';
+import { CustomSelect, type SelectGroup, type SelectOption } from './CustomSelect';
 import type { GameMode, Language, LeaderboardEntry, TypingRun, User } from '../types';
 
 interface LeaderboardPanelProps {
@@ -84,34 +85,45 @@ export function LeaderboardPanel({ user, guestRuns, refreshKey }: LeaderboardPan
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <CustomSelect
             value={language}
-            onChange={(e) => setLanguage(e.target.value as Language | 'all')}
-            className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 outline-none focus:border-emerald-500 dark:border-slate-700/80 dark:bg-obsidian-950 dark:text-slate-200"
-          >
-            <option value="all">Все языки и треки</option>
-            {CATEGORIES.map((cat) => (
-              <optgroup key={cat.id} label={cat.label}>
-                {TRACKS.filter((t) => t.category === cat.id).map((track) => (
-                  <option key={track.id} value={track.id}>
-                    {track.label}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
+            onChange={(val) => setLanguage(val as Language | 'all')}
+            searchable
+            searchPlaceholder="Поиск языка..."
+            ariaLabel="Фильтр по языку"
+            className="w-48"
+            menuWidthClass="w-64"
+            groups={[
+              {
+                label: '',
+                options: [{ value: 'all', label: 'Все языки и треки', badge: '18' }],
+              },
+              ...CATEGORIES.map(
+                (cat): SelectGroup => ({
+                  label: cat.label,
+                  options: TRACKS.filter((t) => t.category === cat.id).map((track) => ({
+                    value: track.id,
+                    label: track.label,
+                    badge: track.shortLabel,
+                  })),
+                })
+              ),
+            ]}
+          />
 
-          <select
+          <CustomSelect
             value={mode}
-            onChange={(e) => setMode(e.target.value as GameMode | 'all')}
-            className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 outline-none focus:border-emerald-500 dark:border-slate-700/80 dark:bg-obsidian-950 dark:text-slate-200"
-          >
-            {MODE_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+            onChange={(val) => setMode(val as GameMode | 'all')}
+            ariaLabel="Фильтр по режиму"
+            className="w-40"
+            menuWidthClass="w-48"
+            options={MODE_OPTIONS.map(
+              (opt): SelectOption => ({
+                value: opt.value,
+                label: opt.label,
+              })
+            )}
+          />
 
           <button
             onClick={fetchBoard}

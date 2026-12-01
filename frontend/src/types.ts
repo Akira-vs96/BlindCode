@@ -21,6 +21,7 @@ export type Language =
   | 'text_kz';
 
 export type Difficulty = 'easy' | 'medium' | 'hard' | 'expert';
+export type LengthTier = 'short' | 'medium' | 'long';
 export type GameMode = 'standard' | 'blind' | 'sudden_death';
 
 export interface User {
@@ -36,6 +37,7 @@ export interface Snippet {
   language: Language;
   category: Category;
   difficulty: Difficulty;
+  lengthTier: LengthTier;
   stepOrder: number;
   topic: string;
   summary: string;

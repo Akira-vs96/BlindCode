@@ -31,7 +31,15 @@ import {
   saveSoundPrefs,
   type SoundPrefs,
 } from '../lib/sound';
-import { CATEGORIES, DIFFICULTY_META, TRACKS, getTrackMeta } from '../lib/tracks';
+import {
+  CATEGORIES,
+  DIFFICULTY_META,
+  LENGTH_META,
+  TRACKS,
+  getTrackMeta,
+  inferLengthTier,
+} from '../lib/tracks';
+import { CustomSelect, type SelectOption } from './CustomSelect';
 import { SoundSettingsModal } from './SoundSettingsModal';
 import { WpmChart } from './WpmChart';
 import type {
@@ -39,6 +47,7 @@ import type {
   Difficulty,
   GameMode,
   Language,
+  LengthTier,
   RunSaveOutcome,
   Snippet,
   User,
@@ -71,12 +80,19 @@ interface CharEntry {
   autoIndented?: boolean;
 }
 
-const DIFFICULTIES: Array<{ value: Difficulty | 'all'; label: string }> = [
+const DIFFICULTY_OPTIONS: SelectOption[] = [
   { value: 'all', label: 'Все уровни' },
-  { value: 'easy', label: 'Easy' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'hard', label: 'Hard' },
-  { value: 'expert', label: 'Expert' },
+  { value: 'easy', label: 'Easy · База', badge: 'Easy', badgeClass: DIFFICULTY_META.easy.badgeClass },
+  { value: 'medium', label: 'Medium · Практика', badge: 'Medium', badgeClass: DIFFICULTY_META.medium.badgeClass },
+  { value: 'hard', label: 'Hard · API / Запросы', badge: 'Hard', badgeClass: DIFFICULTY_META.hard.badgeClass },
+  { value: 'expert', label: 'Expert · Интеграции', badge: 'Expert', badgeClass: DIFFICULTY_META.expert.badgeClass },
+];
+
+const LENGTH_OPTIONS: SelectOption[] = [
+  { value: 'all', label: 'Любая длина' },
+  { value: 'short', label: 'Короткие', sublabel: 'Быстрый спринт (до 210 симв.)', badge: 'Sprint', badgeClass: LENGTH_META.short.badgeClass },
+  { value: 'medium', label: 'Средние', sublabel: 'Стандарт (211–430 симв.)', badge: 'Std', badgeClass: LENGTH_META.medium.badgeClass },
+  { value: 'long', label: 'Длинные', sublabel: 'Марафон (431+ симв.)', badge: 'Long', badgeClass: LENGTH_META.long.badgeClass },
 ];
 
 const MODES: Array<{ value: GameMode; label: string; desc: string }> = [
@@ -109,6 +125,7 @@ export function TypingArena({
   const [category, setCategory] = useState<Category>('code');
   const [language, setLanguage] = useState<Language>('python');
   const [difficulty, setDifficulty] = useState<Difficulty | 'all'>('all');
+  const [lengthFilter, setLengthFilter] = useState<LengthTier | 'all'>('all');
   const [mode, setMode] = useState<GameMode>('standard');
   const [soundPrefs, setSoundPrefs] = useState<SoundPrefs>(() => loadSoundPrefs());
   const [soundModalOpen, setSoundModalOpen] = useState(false);
@@ -132,6 +149,7 @@ export function TypingArena({
   const [layoutWarning, setLayoutWarning] = useState<string | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const caretRef = useRef<HTMLSpanElement | null>(null);
   const completedRef = useRef(false);
 
   const liveStatsRef = useRef({ charsCorrect: 0, startTime: null as number | null });
@@ -159,18 +177,48 @@ export function TypingArena({
     const byLang = snippets
       .filter((s) => s.language === language)
       .sort((a, b) => (a.stepOrder ?? 1) - (b.stepOrder ?? 1));
-    const byDiff =
-      difficulty === 'all' ? byLang : byLang.filter((s) => s.difficulty === difficulty);
-    if (byDiff.length > 0) return byDiff;
+
+    const byBoth = byLang.filter((s) => {
+      const diffOk = difficulty === 'all' || s.difficulty === difficulty;
+      const tier = inferLengthTier(s.content, s.lengthTier);
+      const lenOk = lengthFilter === 'all' || tier === lengthFilter;
+      return diffOk && lenOk;
+    });
+
+    if (byBoth.length > 0) return byBoth;
+
+    const byLenOnly =
+      lengthFilter === 'all'
+        ? byLang
+        : byLang.filter((s) => inferLengthTier(s.content, s.lengthTier) === lengthFilter);
+    if (byLenOnly.length > 0) return byLenOnly;
+
     if (byLang.length > 0) return byLang;
     return snippets;
-  }, [snippets, language, difficulty]);
+  }, [snippets, language, difficulty, lengthFilter]);
 
   const safeIdx = snippetIdx % Math.max(1, filteredSnippets.length);
   const currentSnippet = filteredSnippets[safeIdx];
   const target = currentSnippet?.content ?? '';
   const trackMeta = getTrackMeta(currentSnippet?.language ?? language);
   const diffMeta = DIFFICULTY_META[currentSnippet?.difficulty ?? 'easy'];
+  const lengthTier = inferLengthTier(target, currentSnippet?.lengthTier);
+  const lengthMeta = LENGTH_META[lengthTier];
+
+  const lessonOptions: SelectOption[] = useMemo(
+    () =>
+      filteredSnippets.map((snip, idx) => {
+        const tier = inferLengthTier(snip.content, snip.lengthTier);
+        return {
+          value: String(idx),
+          label: `Шаг ${snip.stepOrder ?? idx + 1}: ${snip.title}`,
+          sublabel: snip.topic || DIFFICULTY_META[snip.difficulty].label,
+          badge: `${LENGTH_META[tier].short} · ${snip.content.length}`,
+          badgeClass: LENGTH_META[tier].badgeClass,
+        };
+      }),
+    [filteredSnippets]
+  );
 
   const resetRun = useCallback(
     (refocus = true) => {
@@ -198,6 +246,12 @@ export function TypingArena({
   useEffect(() => {
     resetRun(false);
   }, [currentSnippet?.id, mode, resetRun]);
+
+  useEffect(() => {
+    if (status === 'running' && caretRef.current) {
+      caretRef.current.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, [cursor, status]);
 
   useEffect(() => {
     if (status !== 'running') return;
@@ -282,6 +336,7 @@ export function TypingArena({
       setLanguage(firstTrack.id);
     }
     setDifficulty('all');
+    setLengthFilter('all');
     setSnippetIdx(0);
   }
 
@@ -493,7 +548,7 @@ export function TypingArena({
   return (
     <div className="space-y-4">
       {/* Category & Mode Toolbar */}
-      <div className="space-y-3 rounded-2xl border border-slate-200 bg-white/85 p-3.5 shadow-sm backdrop-blur-md dark:border-slate-800/80 dark:bg-obsidian-900/75">
+      <div className="relative z-20 space-y-3 rounded-2xl border border-slate-200 bg-white/85 p-3.5 shadow-sm backdrop-blur-md dark:border-slate-800/80 dark:bg-obsidian-900/75">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           {/* Categories */}
           <div className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1 dark:bg-obsidian-950">
@@ -602,7 +657,7 @@ export function TypingArena({
           </div>
         </div>
 
-        {/* Language Pills + Difficulty + Progressive Lesson Selector */}
+        {/* Language Pills + Custom Dropdowns (Difficulty, Length, Searchable Lesson Picker) */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-200 pt-3 dark:border-slate-800/70">
           <div className="flex flex-wrap items-center gap-1.5">
             {categoryTracks.map((track) => {
@@ -641,34 +696,41 @@ export function TypingArena({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <select
+            <CustomSelect
               value={difficulty}
-              onChange={(e) => {
-                setDifficulty(e.target.value as Difficulty | 'all');
+              onChange={(val) => {
+                setDifficulty(val as Difficulty | 'all');
                 setSnippetIdx(0);
               }}
-              aria-label="Уровень сложности"
-              className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-emerald-500 dark:border-slate-700/80 dark:bg-obsidian-950 dark:text-slate-200"
-            >
-              {DIFFICULTIES.map((d) => (
-                <option key={d.value} value={d.value}>
-                  {d.label}
-                </option>
-              ))}
-            </select>
+              options={DIFFICULTY_OPTIONS}
+              ariaLabel="Уровень сложности"
+              className="w-36"
+              menuWidthClass="w-56"
+            />
 
-            <select
-              value={safeIdx}
-              onChange={(e) => setSnippetIdx(Number(e.target.value))}
-              aria-label="Выбор урока"
-              className="max-w-[260px] rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-emerald-500 dark:border-slate-700/80 dark:bg-obsidian-950 dark:text-slate-200"
-            >
-              {filteredSnippets.map((snip, idx) => (
-                <option key={snip.id} value={idx}>
-                  Шаг {snip.stepOrder ?? idx + 1}: {snip.title} ({snip.difficulty})
-                </option>
-              ))}
-            </select>
+            <CustomSelect
+              value={lengthFilter}
+              onChange={(val) => {
+                setLengthFilter(val as LengthTier | 'all');
+                setSnippetIdx(0);
+              }}
+              options={LENGTH_OPTIONS}
+              ariaLabel="Длина текста"
+              className="w-36"
+              menuWidthClass="w-60"
+            />
+
+            <CustomSelect
+              value={String(safeIdx)}
+              onChange={(val) => setSnippetIdx(Number(val))}
+              options={lessonOptions}
+              searchable
+              searchPlaceholder="Найти урок (FastAPI, JOIN, Redis...)"
+              ariaLabel="Выбор урока"
+              className="w-56 sm:w-64"
+              menuWidthClass="w-80 sm:w-96"
+              align="right"
+            />
 
             <button
               type="button"
@@ -773,7 +835,7 @@ export function TypingArena({
         }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/95 px-4 py-2.5 dark:border-slate-800/80 dark:bg-obsidian-950/80">
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-full bg-rose-500/80" />
               <span className="h-2.5 w-2.5 rounded-full bg-amber-500/80" />
@@ -789,6 +851,11 @@ export function TypingArena({
               className={`rounded-md px-2 py-0.5 font-mono text-[10px] ring-1 ${diffMeta.badgeClass}`}
             >
               {diffMeta.label}
+            </span>
+            <span
+              className={`rounded-md px-2 py-0.5 font-mono text-[10px] ring-1 ${lengthMeta.badgeClass}`}
+            >
+              {lengthMeta.short} · {target.length} симв.
             </span>
           </div>
 
@@ -822,7 +889,7 @@ export function TypingArena({
           className="sr-only"
         />
 
-        <div className="relative p-5 font-mono text-[15px] leading-7 sm:p-7 sm:text-base sm:leading-8">
+        <div className="relative max-h-[460px] overflow-y-auto p-5 font-mono text-[15px] leading-7 sm:p-7 sm:text-base sm:leading-8">
           {!focused && status !== 'completed' && status !== 'failed' && (
             <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-slate-100/70 backdrop-blur-[2px] dark:bg-obsidian-950/55">
               <div className="flex items-center gap-2.5 rounded-xl border border-emerald-500/40 bg-white/95 px-4 py-2.5 text-sm font-medium text-emerald-700 shadow-lg dark:bg-obsidian-900/95 dark:text-emerald-300">
@@ -869,6 +936,7 @@ export function TypingArena({
                     return (
                       <span
                         key={globalIdx}
+                        ref={isCurrent ? caretRef : undefined}
                         className={`relative inline-block ${
                           isNewline ? 'ml-0.5 text-xs opacity-60' : ''
                         } ${charClass}`}
@@ -989,7 +1057,6 @@ export function TypingArena({
             )}
           </div>
 
-          {/* Explicit 1-Record-Per-Language Feedback Banner */}
           {saveOutcome && (
             <div
               className={`flex items-center gap-2.5 rounded-xl border px-4 py-3 text-xs font-medium ${

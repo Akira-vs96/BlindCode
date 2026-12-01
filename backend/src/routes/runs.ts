@@ -49,7 +49,7 @@ runsRouter.post('/', requireAuth, runSubmitRateLimiter, async (req: Authenticate
         res.status(400).json({ error: 'Referenced snippet does not exist.' });
         return;
       }
-      if (charsCorrect > snippetRes.rows[0].content.length + 10) {
+      if (charsCorrect > snippetRes.rows[0].content.length * 2 + 50) {
         res.status(422).json({ error: 'Character count exceeds snippet length.' });
         return;
       }

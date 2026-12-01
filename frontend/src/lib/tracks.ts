@@ -1,4 +1,4 @@
-import type { Category, Difficulty, Language } from '../types';
+import type { Category, Difficulty, Language, LengthTier } from '../types';
 
 export interface CategoryMeta {
   id: Category;
@@ -113,3 +113,33 @@ export const DIFFICULTY_META: Record<
     badgeClass: 'bg-purple-500/15 text-purple-700 ring-purple-500/30 dark:text-purple-300',
   },
 };
+
+export const LENGTH_META: Record<
+  LengthTier,
+  { label: string; short: string; badgeClass: string }
+> = {
+  short: {
+    label: 'Короткий · Sprint',
+    short: 'Короткий',
+    badgeClass: 'bg-emerald-500/10 text-emerald-700 ring-emerald-500/25 dark:text-emerald-300',
+  },
+  medium: {
+    label: 'Средний · Standard',
+    short: 'Средний',
+    badgeClass: 'bg-sky-500/10 text-sky-700 ring-sky-500/25 dark:text-sky-300',
+  },
+  long: {
+    label: 'Длинный · Marathon',
+    short: 'Длинный',
+    badgeClass: 'bg-purple-500/10 text-purple-700 ring-purple-500/25 dark:text-purple-300',
+  },
+};
+
+export function inferLengthTier(content: string, provided?: LengthTier): LengthTier {
+  if (provided === 'short' || provided === 'medium' || provided === 'long') {
+    return provided;
+  }
+  if (content.length <= 210) return 'short';
+  if (content.length <= 430) return 'medium';
+  return 'long';
+}

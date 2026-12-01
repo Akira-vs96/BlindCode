@@ -8,6 +8,7 @@ export const FALLBACK_SNIPPETS: Snippet[] = [
     language: 'python',
     category: 'code',
     difficulty: 'easy',
+    lengthTier: 'short',
     stepOrder: 1,
     topic: 'Функции и генераторы списков',
     summary:
@@ -22,6 +23,7 @@ export const FALLBACK_SNIPPETS: Snippet[] = [
     language: 'js',
     category: 'code',
     difficulty: 'easy',
+    lengthTier: 'short',
     stepOrder: 2,
     topic: 'Асинхронные таймеры и замыкания',
     summary:
@@ -36,6 +38,7 @@ export const FALLBACK_SNIPPETS: Snippet[] = [
     language: 'react',
     category: 'ui',
     difficulty: 'medium',
+    lengthTier: 'medium',
     stepOrder: 3,
     topic: 'useState + useEffect cleanup',
     summary:
@@ -50,6 +53,7 @@ export const FALLBACK_SNIPPETS: Snippet[] = [
     language: 'sql',
     category: 'db',
     difficulty: 'medium',
+    lengthTier: 'short',
     stepOrder: 3,
     topic: 'Уникальный лидерборд PostgreSQL',
     summary:
@@ -64,6 +68,7 @@ export const FALLBACK_SNIPPETS: Snippet[] = [
     language: 'text_en',
     category: 'text',
     difficulty: 'easy',
+    lengthTier: 'short',
     stepOrder: 1,
     topic: 'Базовая разминка на английской раскладке',
     summary:
@@ -78,6 +83,7 @@ export const FALLBACK_SNIPPETS: Snippet[] = [
     language: 'text_ru',
     category: 'text',
     difficulty: 'easy',
+    lengthTier: 'short',
     stepOrder: 1,
     topic: 'Базовая русская слепая печать',
     summary:
@@ -92,6 +98,7 @@ export const FALLBACK_SNIPPETS: Snippet[] = [
     language: 'text_kz',
     category: 'text',
     difficulty: 'easy',
+    lengthTier: 'short',
     stepOrder: 1,
     topic: 'Қазақ пернетақтасындағы негізгі қатар',
     summary:

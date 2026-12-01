@@ -5,6 +5,7 @@ import {
   SUPPORTED_CATEGORIES,
   SUPPORTED_DIFFICULTIES,
   SUPPORTED_LANGUAGES,
+  SUPPORTED_LENGTHS,
 } from '../config/tracks.js';
 
 export const snippetsRouter = Router();
@@ -13,6 +14,7 @@ const querySchema = z.object({
   category: z.enum(['all', ...SUPPORTED_CATEGORIES]).default('all'),
   language: z.enum(['all', ...SUPPORTED_LANGUAGES]).default('all'),
   difficulty: z.enum(['all', ...SUPPORTED_DIFFICULTIES]).default('all'),
+  length: z.enum(['all', ...SUPPORTED_LENGTHS]).default('all'),
 });
 
 snippetsRouter.get('/', async (req, res, next) => {
@@ -23,7 +25,7 @@ snippetsRouter.get('/', async (req, res, next) => {
       return;
     }
 
-    const { category, language, difficulty } = parsed.data;
+    const { category, language, difficulty, length } = parsed.data;
     const conditions: string[] = [];
     const params: unknown[] = [];
 
@@ -39,6 +41,10 @@ snippetsRouter.get('/', async (req, res, next) => {
       params.push(difficulty);
       conditions.push(`difficulty = $${params.length}`);
     }
+    if (length !== 'all') {
+      params.push(length);
+      conditions.push(`length_tier = $${params.length}`);
+    }
 
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     const { rows } = await pool.query<{
@@ -48,6 +54,7 @@ snippetsRouter.get('/', async (req, res, next) => {
       language: string;
       category: string;
       difficulty: string;
+      lengthTier: string;
       stepOrder: number;
       topic: string;
       summary: string;
@@ -55,6 +62,7 @@ snippetsRouter.get('/', async (req, res, next) => {
       content: string;
     }>(
       `SELECT id, slug, title, language, category, difficulty,
+              length_tier AS "lengthTier",
               step_order AS "stepOrder", topic, summary, key_concepts AS "keyConcepts", content
        FROM snippets
        ${where}

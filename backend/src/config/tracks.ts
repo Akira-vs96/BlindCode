@@ -26,3 +26,6 @@ export type SupportedCategory = (typeof SUPPORTED_CATEGORIES)[number];
 
 export const SUPPORTED_DIFFICULTIES = ['easy', 'medium', 'hard', 'expert'] as const;
 export type SupportedDifficulty = (typeof SUPPORTED_DIFFICULTIES)[number];
+
+export const SUPPORTED_LENGTHS = ['short', 'medium', 'long'] as const;
+export type SupportedLength = (typeof SUPPORTED_LENGTHS)[number];
