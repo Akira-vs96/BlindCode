@@ -1,0 +1,144 @@
+name: BlindCode CI/CD (Render + Neon)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  ci:
+    name: CI — Lint, Typecheck, PostgreSQL Migrations & Docker Build
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: blindcode
+          POSTGRES_PASSWORD: ci_password
+          POSTGRES_DB: blindcode_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U blindcode -d blindcode_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install & build backend
+        working-directory: backend
+        run: |
+          npm install
+          npm run typecheck
+          npm run build
+
+      - name: Run PostgreSQL migrations & API smoke test
+        working-directory: backend
+        env:
+          NODE_ENV: test
+          PORT: 4000
+          DATABASE_URL: postgresql://blindcode:ci_password@localhost:5432/blindcode_ci
+          DATABASE_SSL: "false"
+          JWT_SECRET: ci_test_secret_at_least_32_characters_long
+          CORS_ORIGIN: http://localhost:8080
+        run: |
+          node dist/db/migrate.js
+          node dist/index.js &
+          API_PID=$!
+          trap 'kill $API_PID 2>/dev/null || true' EXIT
+
+          for i in $(seq 1 15); do
+            if curl -fsS http://localhost:4000/api/health; then
+              echo ""
+              break
+            fi
+            sleep 1
+          done
+
+          curl -fsS http://localhost:4000/api/health | grep -q '"database":"connected"'
+          curl -fsS http://localhost:4000/api/snippets | grep -q '"snippets"'
+
+          GUEST_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST http://localhost:4000/api/runs \
+            -H "Content-Type: application/json" \
+            -d '{"language":"js","mode":"standard","durationMs":10000,"charsCorrect":50,"charsIncorrect":2}')
+          test "$GUEST_STATUS" = "401"
+
+      - name: Install & build frontend
+        working-directory: frontend
+        run: |
+          npm install
+          npm run typecheck
+          npm run build
+
+      - name: Build Docker images
+        run: |
+          docker build -t blindcode-backend:ci ./backend
+          docker build -t blindcode-frontend:ci ./frontend
+
+  deploy:
+    name: CD — Neon Migrations & Render Deploy
+    needs: ci
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Apply Neon PostgreSQL migrations (if NEON_DATABASE_URL secret is set)
+        env:
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+        run: |
+          if [ -n "$NEON_DATABASE_URL" ]; then
+            cd backend
+            npm install
+            npm run build
+            DATABASE_URL="$NEON_DATABASE_URL" \
+            DATABASE_SSL="true" \
+            JWT_SECRET="migration_runner_placeholder_secret_32_chars" \
+            node dist/db/migrate.js
+          else
+            {
+              echo "### Neon Migrations"
+              echo "Skipped in CI because \`NEON_DATABASE_URL\` secret is not set (optional: \`blindcode-api\` runs \`AUTO_MIGRATE=true\` on Render startup)."
+              echo "To run pre-deploy migrations from GitHub Actions, add \`NEON_DATABASE_URL\` in **Settings → Secrets and variables → Actions**."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Trigger Render Deploy Hooks (if configured)
+        env:
+          RENDER_API_DEPLOY_HOOK_URL: ${{ secrets.RENDER_API_DEPLOY_HOOK_URL }}
+          RENDER_WEB_DEPLOY_HOOK_URL: ${{ secrets.RENDER_WEB_DEPLOY_HOOK_URL }}
+        run: |
+          TRIGGERED=0
+          if [ -n "$RENDER_API_DEPLOY_HOOK_URL" ]; then
+            curl -fsS -X POST "$RENDER_API_DEPLOY_HOOK_URL"
+            TRIGGERED=1
+          fi
+          if [ -n "$RENDER_WEB_DEPLOY_HOOK_URL" ]; then
+            curl -fsS -X POST "$RENDER_WEB_DEPLOY_HOOK_URL"
+            TRIGGERED=1
+          fi
+          if [ "$TRIGGERED" -eq 0 ]; then
+            {
+              echo "### Render Deploy"
+              echo "No \`RENDER_*_DEPLOY_HOOK_URL\` secrets set — Render Blueprint auto-deploys from \`main\` automatically."
+              echo "To gate Render deploys strictly on CI, disable Auto-Deploy on Render and add \`RENDER_API_DEPLOY_HOOK_URL\` / \`RENDER_WEB_DEPLOY_HOOK_URL\` in GitHub Secrets."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi

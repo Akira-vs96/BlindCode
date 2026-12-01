@@ -1,0 +1,183 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { pool } from '../db/pool.js';
+import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
+import { runSubmitRateLimiter } from '../middleware/security.js';
+
+export const runsRouter = Router();
+
+const submitRunSchema = z.object({
+  snippetId: z.string().uuid().nullable().optional(),
+  language: z.enum(['js', 'php', 'sql', 'text']),
+  mode: z.enum(['standard', 'blind', 'sudden_death']).default('standard'),
+  durationMs: z.number().int().min(1000).max(1_800_000),
+  charsCorrect: z.number().int().min(5).max(50_000),
+  charsIncorrect: z.number().int().min(0).max(50_000),
+});
+
+// Authenticated users only — guest runs are strictly kept in localStorage and never stored in PostgreSQL
+runsRouter.post('/', requireAuth, runSubmitRateLimiter, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const parsed = submitRunSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid run payload' });
+      return;
+    }
+
+    const { snippetId, language, mode, durationMs, charsCorrect, charsIncorrect } = parsed.data;
+    const totalTyped = charsCorrect + charsIncorrect;
+
+    // Server-side metric calculation & anti-cheat sanity checks
+    const minutes = durationMs / 60_000;
+    const computedWpm = Number(((charsCorrect / 5) / minutes).toFixed(2));
+    const computedRawWpm = Number(((totalTyped / 5) / minutes).toFixed(2));
+    const computedAccuracy = Number(((charsCorrect / Math.max(1, totalTyped)) * 100).toFixed(2));
+
+    if (computedWpm > 300 || computedRawWpm > 380) {
+      res.status(422).json({ error: 'Run rejected by anti-cheat sanity check (implausible WPM).' });
+      return;
+    }
+
+    let verifiedSnippetId: string | null = null;
+    if (snippetId) {
+      const snippetRes = await pool.query<{ id: string; content: string }>(
+        'SELECT id, content FROM snippets WHERE id = $1 LIMIT 1',
+        [snippetId]
+      );
+      if (!snippetRes.rows[0]) {
+        res.status(400).json({ error: 'Referenced snippet does not exist.' });
+        return;
+      }
+      if (charsCorrect > snippetRes.rows[0].content.length + 10) {
+        res.status(422).json({ error: 'Character count exceeds snippet length.' });
+        return;
+      }
+      verifiedSnippetId = snippetRes.rows[0].id;
+    }
+
+    const { rows } = await pool.query<{
+      id: string;
+      language: string;
+      mode: string;
+      wpm: string;
+      raw_wpm: string;
+      accuracy: string;
+      duration_ms: number;
+      chars_correct: number;
+      chars_incorrect: number;
+      created_at: string;
+    }>(
+      `INSERT INTO typing_runs (
+         user_id, snippet_id, language, mode,
+         wpm, raw_wpm, accuracy, duration_ms,
+         chars_correct, chars_incorrect
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       RETURNING id, language, mode, wpm, raw_wpm, accuracy, duration_ms, chars_correct, chars_incorrect, created_at`,
+      [
+        req.user!.sub,
+        verifiedSnippetId,
+        language,
+        mode,
+        computedWpm,
+        computedRawWpm,
+        computedAccuracy,
+        durationMs,
+        charsCorrect,
+        charsIncorrect,
+      ]
+    );
+
+    const row = rows[0];
+    res.status(201).json({
+      run: {
+        id: row.id,
+        language: row.language,
+        mode: row.mode,
+        wpm: Number(row.wpm),
+        rawWpm: Number(row.raw_wpm),
+        accuracy: Number(row.accuracy),
+        durationMs: row.duration_ms,
+        charsCorrect: row.chars_correct,
+        charsIncorrect: row.chars_incorrect,
+        createdAt: row.created_at,
+        source: 'cloud',
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+runsRouter.get('/me', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const userId = req.user!.sub;
+
+    const [historyRes, statsRes] = await Promise.all([
+      pool.query<{
+        id: string;
+        language: string;
+        mode: string;
+        wpm: string;
+        raw_wpm: string;
+        accuracy: string;
+        duration_ms: number;
+        chars_correct: number;
+        chars_incorrect: number;
+        created_at: string;
+        snippet_title: string | null;
+      }>(
+        `SELECT r.id, r.language, r.mode, r.wpm, r.raw_wpm, r.accuracy,
+                r.duration_ms, r.chars_correct, r.chars_incorrect, r.created_at,
+                s.title AS snippet_title
+         FROM typing_runs r
+         LEFT JOIN snippets s ON s.id = r.snippet_id
+         WHERE r.user_id = $1
+         ORDER BY r.created_at DESC
+         LIMIT 50`,
+        [userId]
+      ),
+      pool.query<{
+        total_runs: string;
+        best_wpm: string | null;
+        avg_wpm: string | null;
+        avg_accuracy: string | null;
+      }>(
+        `SELECT
+           COUNT(*)::text AS total_runs,
+           MAX(wpm)::text AS best_wpm,
+           ROUND(AVG(wpm), 2)::text AS avg_wpm,
+           ROUND(AVG(accuracy), 2)::text AS avg_accuracy
+         FROM typing_runs
+         WHERE user_id = $1`,
+        [userId]
+      ),
+    ]);
+
+    const stats = statsRes.rows[0];
+    res.json({
+      stats: {
+        totalRuns: Number(stats?.total_runs ?? 0),
+        bestWpm: stats?.best_wpm ? Number(stats.best_wpm) : 0,
+        avgWpm: stats?.avg_wpm ? Number(stats.avg_wpm) : 0,
+        avgAccuracy: stats?.avg_accuracy ? Number(stats.avg_accuracy) : 0,
+      },
+      runs: historyRes.rows.map((row) => ({
+        id: row.id,
+        language: row.language,
+        mode: row.mode,
+        wpm: Number(row.wpm),
+        rawWpm: Number(row.raw_wpm),
+        accuracy: Number(row.accuracy),
+        durationMs: row.duration_ms,
+        charsCorrect: row.chars_correct,
+        charsIncorrect: row.chars_incorrect,
+        snippetTitle: row.snippet_title ?? 'Custom Snippet',
+        createdAt: row.created_at,
+        source: 'cloud',
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});

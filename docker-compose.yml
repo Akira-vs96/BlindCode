@@ -1,0 +1,76 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: blindcode-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: blindcode
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-blindcode_dev_pass}
+      POSTGRES_DB: blindcode
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U blindcode -d blindcode"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: blindcode-migrate
+    restart: "no"
+    command: ["node", "dist/db/migrate.js"]
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://blindcode:${POSTGRES_PASSWORD:-blindcode_dev_pass}@db:5432/blindcode
+      DATABASE_SSL: "false"
+      JWT_SECRET: ${JWT_SECRET:-local_docker_dev_secret_minimum_32_chars_long}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: blindcode-backend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      PORT: 4000
+      TRUST_PROXY: "false"
+      FORCE_HTTPS: "false"
+      DATABASE_URL: postgresql://blindcode:${POSTGRES_PASSWORD:-blindcode_dev_pass}@db:5432/blindcode
+      DATABASE_SSL: "false"
+      JWT_SECRET: ${JWT_SECRET:-local_docker_dev_secret_minimum_32_chars_long}
+      COOKIE_SAME_SITE: lax
+      CORS_ORIGIN: http://localhost:8080,http://localhost:5173
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "4000:4000"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: /api
+    container_name: blindcode-frontend
+    restart: unless-stopped
+    environment:
+      PORT: 80
+      API_UPSTREAM: http://backend:4000
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "8080:80"
+
+volumes:
+  pgdata:
