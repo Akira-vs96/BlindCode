@@ -32,6 +32,10 @@ import {
   type SoundPrefs,
 } from '../lib/sound';
 import {
+  loadCompletedLessons,
+  markLessonCompleted,
+} from '../lib/progressStorage';
+import {
   CATEGORIES,
   DIFFICULTY_META,
   LENGTH_META,
@@ -39,8 +43,9 @@ import {
   getTrackMeta,
   inferLengthTier,
 } from '../lib/tracks';
-import { CustomSelect, type SelectOption } from './CustomSelect';
+import { CustomSelect, type SelectGroup, type SelectOption } from './CustomSelect';
 import { SoundSettingsModal } from './SoundSettingsModal';
+import { SyllabusModal } from './SyllabusModal';
 import { WpmChart } from './WpmChart';
 import type {
   Category,
@@ -129,6 +134,10 @@ export function TypingArena({
   const [mode, setMode] = useState<GameMode>('standard');
   const [soundPrefs, setSoundPrefs] = useState<SoundPrefs>(() => loadSoundPrefs());
   const [soundModalOpen, setSoundModalOpen] = useState(false);
+  const [syllabusOpen, setSyllabusOpen] = useState(false);
+  const [completedSlugList, setCompletedSlugList] = useState<string[]>(() =>
+    loadCompletedLessons(),
+  );
   const [showGuide, setShowGuide] = useState(true);
   const [snippetIdx, setSnippetIdx] = useState(0);
 
@@ -205,20 +214,43 @@ export function TypingArena({
   const lengthTier = inferLengthTier(target, currentSnippet?.lengthTier);
   const lengthMeta = LENGTH_META[lengthTier];
 
-  const lessonOptions: SelectOption[] = useMemo(
+  const completedSlugs = useMemo(() => new Set(completedSlugList), [completedSlugList]);
+
+  const allTrackSnippets = useMemo(
     () =>
-      filteredSnippets.map((snip, idx) => {
-        const tier = inferLengthTier(snip.content, snip.lengthTier);
-        return {
-          value: String(idx),
-          label: `Шаг ${snip.stepOrder ?? idx + 1}: ${snip.title}`,
-          sublabel: snip.topic || DIFFICULTY_META[snip.difficulty].label,
-          badge: `${LENGTH_META[tier].short} · ${snip.content.length}`,
-          badgeClass: LENGTH_META[tier].badgeClass,
-        };
-      }),
-    [filteredSnippets]
+      snippets
+        .filter((s) => s.language === language)
+        .sort((a, b) => (a.stepOrder ?? 1) - (b.stepOrder ?? 1)),
+    [snippets, language],
   );
+
+  const trackCompletedCount = useMemo(
+    () => allTrackSnippets.filter((s) => completedSlugs.has(s.slug)).length,
+    [allTrackSnippets, completedSlugs],
+  );
+
+  const lessonGroups: SelectGroup[] = useMemo(() => {
+    const groupsMap = new Map<string, SelectOption[]>();
+    filteredSnippets.forEach((snip, idx) => {
+      const tier = inferLengthTier(snip.content, snip.lengthTier);
+      const modLabel = snip.moduleName?.trim() || 'Основные уроки';
+      const donePrefix = completedSlugs.has(snip.slug) ? '✓ ' : '';
+      const option: SelectOption = {
+        value: String(idx),
+        label: `${donePrefix}Шаг ${snip.stepOrder ?? idx + 1}: ${snip.title}`,
+        sublabel: snip.topic || DIFFICULTY_META[snip.difficulty].label,
+        badge: `${LENGTH_META[tier].short} · ${snip.content.length}`,
+        badgeClass: LENGTH_META[tier].badgeClass,
+      };
+      const existing = groupsMap.get(modLabel) ?? [];
+      existing.push(option);
+      groupsMap.set(modLabel, existing);
+    });
+    return Array.from(groupsMap.entries()).map(([label, options]) => ({
+      label,
+      options,
+    }));
+  }, [filteredSnippets, completedSlugs]);
 
   const resetRun = useCallback(
     (refocus = true) => {
@@ -304,6 +336,7 @@ export function TypingArena({
       setStatus('completed');
       setWpmHistory((prev) => [...prev, Math.round(wpm)]);
       playKeySound('finish', soundPrefs);
+      setCompletedSlugList(markLessonCompleted(currentSnippet.slug));
 
       setSaving(true);
       try {
@@ -723,14 +756,27 @@ export function TypingArena({
             <CustomSelect
               value={String(safeIdx)}
               onChange={(val) => setSnippetIdx(Number(val))}
-              options={lessonOptions}
+              groups={lessonGroups}
               searchable
-              searchPlaceholder="Найти урок (FastAPI, JOIN, Redis...)"
+              searchPlaceholder="Найти урок (GIL, FastAPI, JOIN, Redis...)"
               ariaLabel="Выбор урока"
               className="w-56 sm:w-64"
               menuWidthClass="w-80 sm:w-96"
               align="right"
             />
+
+            <button
+              type="button"
+              onClick={() => setSyllabusOpen(true)}
+              className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-emerald-400 hover:bg-emerald-50/70 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-emerald-500/60 dark:hover:bg-slate-800"
+              title="Открыть полную карту курса и все модули"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>Карта курса</span>
+              <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700 dark:text-emerald-300">
+                {trackCompletedCount}/{allTrackSnippets.length}
+              </span>
+            </button>
 
             <button
               type="button"
@@ -1178,6 +1224,22 @@ export function TypingArena({
           onClose={() => setSoundModalOpen(false)}
         />
       )}
+
+      <SyllabusModal
+        open={syllabusOpen}
+        onClose={() => setSyllabusOpen(false)}
+        trackLabel={trackMeta.label}
+        trackDescription={trackMeta.hint}
+        snippets={allTrackSnippets}
+        currentSlug={currentSnippet?.slug ?? ''}
+        completedSlugs={completedSlugs}
+        onSelectLesson={(slug) => {
+          setDifficulty('all');
+          setLengthFilter('all');
+          const nextIdx = allTrackSnippets.findIndex((s) => s.slug === slug);
+          setSnippetIdx(nextIdx >= 0 ? nextIdx : 0);
+        }}
+      />
     </div>
   );
 }

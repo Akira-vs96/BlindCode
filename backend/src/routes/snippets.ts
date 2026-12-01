@@ -55,6 +55,7 @@ snippetsRouter.get('/', async (req, res, next) => {
       category: string;
       difficulty: string;
       lengthTier: string;
+      moduleName: string;
       stepOrder: number;
       topic: string;
       summary: string;
@@ -63,6 +64,7 @@ snippetsRouter.get('/', async (req, res, next) => {
     }>(
       `SELECT id, slug, title, language, category, difficulty,
               length_tier AS "lengthTier",
+              module_name AS "moduleName",
               step_order AS "stepOrder", topic, summary, key_concepts AS "keyConcepts", content
        FROM snippets
        ${where}

@@ -38,6 +38,7 @@ export interface Snippet {
   category: Category;
   difficulty: Difficulty;
   lengthTier: LengthTier;
+  moduleName?: string;
   stepOrder: number;
   topic: string;
   summary: string;

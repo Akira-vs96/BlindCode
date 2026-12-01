@@ -331,7 +331,7 @@ export function App() {
             BlindCode · PostgreSQL 16 / Neon SSL · 1 Best Record / Lang · Light & Dark · Docker
           </span>
           <span className="font-mono">
-            Python · JS · TS · PHP · Go · Java · C# · Rust · React/HTML/CSS · PGSQL · MySQL · Mongo · Redis · EN/RU/KZ
+            36 уроков × 18 треков = 648 уроков · Python · JS · TS · PHP · Go · Java · C# · Rust · UI · SQL · EN/RU/KZ
           </span>
         </div>
       </footer>
