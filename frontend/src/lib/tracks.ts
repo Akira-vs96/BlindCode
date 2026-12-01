@@ -94,21 +94,22 @@ export const DIFFICULTY_META: Record<
   easy: {
     label: 'Easy · База',
     short: 'Easy',
-    badgeClass: 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30',
+    badgeClass:
+      'bg-emerald-500/15 text-emerald-700 ring-emerald-500/30 dark:text-emerald-300',
   },
   medium: {
     label: 'Medium · Практика',
     short: 'Medium',
-    badgeClass: 'bg-sky-500/15 text-sky-300 ring-sky-500/30',
+    badgeClass: 'bg-sky-500/15 text-sky-700 ring-sky-500/30 dark:text-sky-300',
   },
   hard: {
     label: 'Hard · API / Запросы',
     short: 'Hard',
-    badgeClass: 'bg-amber-500/15 text-amber-300 ring-amber-500/30',
+    badgeClass: 'bg-amber-500/15 text-amber-700 ring-amber-500/30 dark:text-amber-300',
   },
   expert: {
     label: 'Expert · Интеграции',
     short: 'Expert',
-    badgeClass: 'bg-purple-500/15 text-purple-300 ring-purple-500/30',
+    badgeClass: 'bg-purple-500/15 text-purple-700 ring-purple-500/30 dark:text-purple-300',
   },
 };

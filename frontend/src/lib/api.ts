@@ -60,7 +60,7 @@ export const api = {
     charsCorrect: number;
     charsIncorrect: number;
   }) =>
-    request<{ run: TypingRun }>('/runs', {
+    request<{ run: TypingRun; isNewRecord: boolean; previousBestWpm: number | null }>('/runs', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

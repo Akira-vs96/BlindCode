@@ -65,6 +65,11 @@ export interface UserStats {
   avgAccuracy: number;
 }
 
+export interface RunSaveOutcome {
+  isNewRecord: boolean;
+  previousBestWpm: number | null;
+}
+
 export interface LeaderboardEntry {
   rank: number;
   id: string;

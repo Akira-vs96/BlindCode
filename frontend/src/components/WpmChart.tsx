@@ -32,10 +32,12 @@ export function WpmChart({ points }: WpmChartProps) {
   ).toFixed(1)} L ${coords[0].x.toFixed(1)} ${(height - padY).toFixed(1)} Z`;
 
   return (
-    <div className="rounded-xl border border-slate-800/80 bg-obsidian-950/70 p-3">
-      <div className="mb-1.5 flex items-center justify-between text-xs text-slate-400">
+    <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-3 dark:border-slate-800/80 dark:bg-obsidian-950/70">
+      <div className="mb-1.5 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
         <span className="font-mono uppercase tracking-wider text-slate-500">WPM Telemetry</span>
-        <span className="font-mono text-emerald-400">Peak: {Math.round(maxVal)} WPM</span>
+        <span className="font-mono text-emerald-600 dark:text-emerald-400">
+          Peak: {Math.round(maxVal)} WPM
+        </span>
       </div>
       <svg viewBox={`0 0 ${width} ${height}`} className="h-24 w-full overflow-visible">
         <defs>
@@ -54,7 +56,13 @@ export function WpmChart({ points }: WpmChartProps) {
           strokeLinejoin="round"
         />
         {coords.map((p, idx) => (
-          <circle key={idx} cx={p.x} cy={p.y} r="2.5" className="fill-emerald-300" />
+          <circle
+            key={idx}
+            cx={p.x}
+            cy={p.y}
+            r="2.5"
+            className="fill-emerald-500 dark:fill-emerald-300"
+          />
         ))}
       </svg>
     </div>

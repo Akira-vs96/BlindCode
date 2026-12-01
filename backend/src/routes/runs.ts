@@ -56,6 +56,57 @@ runsRouter.post('/', requireAuth, runSubmitRateLimiter, async (req: Authenticate
       verifiedSnippetId = snippetRes.rows[0].id;
     }
 
+    const userId = req.user!.sub;
+
+    const existingRes = await pool.query<{
+      id: string;
+      language: string;
+      mode: string;
+      wpm: string;
+      raw_wpm: string;
+      accuracy: string;
+      duration_ms: number;
+      chars_correct: number;
+      chars_incorrect: number;
+      created_at: string;
+    }>(
+      `SELECT id, language, mode, wpm, raw_wpm, accuracy, duration_ms, chars_correct, chars_incorrect, created_at
+       FROM typing_runs
+       WHERE user_id = $1 AND language = $2
+       LIMIT 1`,
+      [userId, language]
+    );
+
+    const existing = existingRes.rows[0];
+    const previousBestWpm = existing ? Number(existing.wpm) : null;
+    const isBetter =
+      !existing ||
+      computedWpm > Number(existing.wpm) ||
+      (computedWpm === Number(existing.wpm) && computedAccuracy >= Number(existing.accuracy));
+
+    const formatRun = (row: NonNullable<typeof existing>) => ({
+      id: row.id,
+      language: row.language,
+      mode: row.mode,
+      wpm: Number(row.wpm),
+      rawWpm: Number(row.raw_wpm),
+      accuracy: Number(row.accuracy),
+      durationMs: row.duration_ms,
+      charsCorrect: row.chars_correct,
+      charsIncorrect: row.chars_incorrect,
+      createdAt: row.created_at,
+      source: 'cloud' as const,
+    });
+
+    if (!isBetter && existing) {
+      res.status(200).json({
+        run: formatRun(existing),
+        isNewRecord: false,
+        previousBestWpm,
+      });
+      return;
+    }
+
     const { rows } = await pool.query<{
       id: string;
       language: string;
@@ -74,9 +125,19 @@ runsRouter.post('/', requireAuth, runSubmitRateLimiter, async (req: Authenticate
          chars_correct, chars_incorrect
        )
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       ON CONFLICT (user_id, language) DO UPDATE SET
+         snippet_id = EXCLUDED.snippet_id,
+         mode = EXCLUDED.mode,
+         wpm = EXCLUDED.wpm,
+         raw_wpm = EXCLUDED.raw_wpm,
+         accuracy = EXCLUDED.accuracy,
+         duration_ms = EXCLUDED.duration_ms,
+         chars_correct = EXCLUDED.chars_correct,
+         chars_incorrect = EXCLUDED.chars_incorrect,
+         created_at = NOW()
        RETURNING id, language, mode, wpm, raw_wpm, accuracy, duration_ms, chars_correct, chars_incorrect, created_at`,
       [
-        req.user!.sub,
+        userId,
         verifiedSnippetId,
         language,
         mode,
@@ -89,21 +150,10 @@ runsRouter.post('/', requireAuth, runSubmitRateLimiter, async (req: Authenticate
       ]
     );
 
-    const row = rows[0];
     res.status(201).json({
-      run: {
-        id: row.id,
-        language: row.language,
-        mode: row.mode,
-        wpm: Number(row.wpm),
-        rawWpm: Number(row.raw_wpm),
-        accuracy: Number(row.accuracy),
-        durationMs: row.duration_ms,
-        charsCorrect: row.chars_correct,
-        charsIncorrect: row.chars_incorrect,
-        createdAt: row.created_at,
-        source: 'cloud',
-      },
+      run: formatRun(rows[0]),
+      isNewRecord: true,
+      previousBestWpm,
     });
   } catch (err) {
     next(err);
@@ -134,7 +184,7 @@ runsRouter.get('/me', requireAuth, async (req: AuthenticatedRequest, res, next) 
          FROM typing_runs r
          LEFT JOIN snippets s ON s.id = r.snippet_id
          WHERE r.user_id = $1
-         ORDER BY r.created_at DESC
+         ORDER BY r.wpm DESC, r.accuracy DESC, r.created_at DESC
          LIMIT 50`,
         [userId]
       ),

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   BookOpen,
   Code2,
   Database,
@@ -16,17 +17,32 @@ import {
   RotateCcw,
   Shuffle,
   Skull,
+  Sliders,
   Sparkles,
   Target,
+  Trophy,
   Volume2,
   VolumeX,
   Zap,
-  ArrowRight,
 } from 'lucide-react';
-import { playKeySound } from '../lib/sound';
+import {
+  loadSoundPrefs,
+  playKeySound,
+  saveSoundPrefs,
+  type SoundPrefs,
+} from '../lib/sound';
 import { CATEGORIES, DIFFICULTY_META, TRACKS, getTrackMeta } from '../lib/tracks';
+import { SoundSettingsModal } from './SoundSettingsModal';
 import { WpmChart } from './WpmChart';
-import type { Category, Difficulty, GameMode, Language, Snippet, User } from '../types';
+import type {
+  Category,
+  Difficulty,
+  GameMode,
+  Language,
+  RunSaveOutcome,
+  Snippet,
+  User,
+} from '../types';
 
 interface TypingArenaProps {
   snippets: Snippet[];
@@ -42,7 +58,7 @@ interface TypingArenaProps {
     wpm: number;
     rawWpm: number;
     accuracy: number;
-  }) => Promise<void> | void;
+  }) => Promise<RunSaveOutcome | void> | RunSaveOutcome | void;
   onOpenAuth: () => void;
 }
 
@@ -94,7 +110,8 @@ export function TypingArena({
   const [language, setLanguage] = useState<Language>('python');
   const [difficulty, setDifficulty] = useState<Difficulty | 'all'>('all');
   const [mode, setMode] = useState<GameMode>('standard');
-  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [soundPrefs, setSoundPrefs] = useState<SoundPrefs>(() => loadSoundPrefs());
+  const [soundModalOpen, setSoundModalOpen] = useState(false);
   const [showGuide, setShowGuide] = useState(true);
   const [snippetIdx, setSnippetIdx] = useState(0);
 
@@ -111,6 +128,7 @@ export function TypingArena({
   const [nowTick, setNowTick] = useState<number>(Date.now());
   const [wpmHistory, setWpmHistory] = useState<number[]>([]);
   const [saving, setSaving] = useState(false);
+  const [saveOutcome, setSaveOutcome] = useState<RunSaveOutcome | null>(null);
   const [layoutWarning, setLayoutWarning] = useState<string | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -118,6 +136,11 @@ export function TypingArena({
 
   const liveStatsRef = useRef({ charsCorrect: 0, startTime: null as number | null });
   liveStatsRef.current = { charsCorrect, startTime };
+
+  const updateSoundPrefs = (next: SoundPrefs) => {
+    setSoundPrefs(next);
+    saveSoundPrefs(next);
+  };
 
   const categoryTracks = useMemo(
     () => TRACKS.filter((t) => t.category === category),
@@ -162,6 +185,7 @@ export function TypingArena({
       setEndTime(null);
       setWpmHistory([]);
       setSaving(false);
+      setSaveOutcome(null);
       setLayoutWarning(null);
       completedRef.current = false;
       if (refocus) {
@@ -225,11 +249,11 @@ export function TypingArena({
       setEndTime(finishedAt);
       setStatus('completed');
       setWpmHistory((prev) => [...prev, Math.round(wpm)]);
-      if (soundEnabled) playKeySound('finish');
+      playKeySound('finish', soundPrefs);
 
       setSaving(true);
       try {
-        await onRunComplete({
+        const outcome = await onRunComplete({
           snippetId: currentSnippet.id,
           snippetTitle: currentSnippet.title,
           language: currentSnippet.language,
@@ -241,11 +265,14 @@ export function TypingArena({
           rawWpm,
           accuracy,
         });
+        if (outcome) {
+          setSaveOutcome(outcome);
+        }
       } finally {
         setSaving(false);
       }
     },
-    [currentSnippet, mode, onRunComplete, soundEnabled]
+    [currentSnippet, mode, onRunComplete, soundPrefs]
   );
 
   function handleSelectCategory(nextCat: Category) {
@@ -346,7 +373,7 @@ export function TypingArena({
       setStreak(nextStreak);
       setMaxStreak((prev) => Math.max(prev, nextStreak));
       setLayoutWarning(null);
-      if (soundEnabled) playKeySound('hit');
+      playKeySound('hit', soundPrefs);
 
       if (nextCursor >= target.length) {
         void finishRun(nextCorrect, charsIncorrect, now);
@@ -364,7 +391,6 @@ export function TypingArena({
 
     const expectedChar = target[cursor];
 
-    // Detect wrong keyboard layout (e.g., typing Russian/Kazakh on Python or Latin on RU/KZ text)
     const wrongToCyrillic = isLatinLetter(expectedChar) && isCyrillicLetter(inputChar);
     const wrongToLatin = isCyrillicLetter(expectedChar) && isLatinLetter(inputChar);
     if (wrongToCyrillic || wrongToLatin) {
@@ -372,8 +398,7 @@ export function TypingArena({
         ? 'Переключите раскладку клавиатуры на EN (латиница)!'
         : 'Переключите раскладку клавиатуры на RU / KZ!';
       setLayoutWarning(msg);
-      if (soundEnabled) playKeySound('miss');
-      // Don't start timer or fail Sudden Death before user even begins on the first character
+      playKeySound('miss', soundPrefs);
       if (cursor === 0) {
         return;
       }
@@ -417,7 +442,7 @@ export function TypingArena({
       setCharsCorrect(nextCorrect);
       setStreak(nextStreak);
       setMaxStreak((prev) => Math.max(prev, nextStreak));
-      if (soundEnabled) playKeySound('hit');
+      playKeySound('hit', soundPrefs);
 
       if (nextCursor >= target.length) {
         void finishRun(nextCorrect, charsIncorrect, activeStart);
@@ -427,7 +452,7 @@ export function TypingArena({
       setEntries(nextEntries);
       setCharsIncorrect(nextIncorrect);
       setStreak(0);
-      if (soundEnabled) playKeySound('miss');
+      playKeySound('miss', soundPrefs);
 
       if (mode === 'sudden_death') {
         setEndTime(Date.now());
@@ -468,10 +493,10 @@ export function TypingArena({
   return (
     <div className="space-y-4">
       {/* Category & Mode Toolbar */}
-      <div className="space-y-3 rounded-2xl border border-slate-800/80 bg-obsidian-900/75 p-3.5 backdrop-blur-md">
+      <div className="space-y-3 rounded-2xl border border-slate-200 bg-white/85 p-3.5 shadow-sm backdrop-blur-md dark:border-slate-800/80 dark:bg-obsidian-900/75">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           {/* Categories */}
-          <div className="flex flex-wrap items-center gap-1 rounded-xl bg-obsidian-950 p-1">
+          <div className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1 dark:bg-obsidian-950">
             {CATEGORIES.map((cat) => (
               <button
                 key={cat.id}
@@ -480,8 +505,8 @@ export function TypingArena({
                 onClick={() => handleSelectCategory(cat.id)}
                 className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                   category === cat.id
-                    ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-white text-emerald-700 shadow-sm ring-1 ring-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-300 dark:ring-emerald-500/40'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
                 }`}
               >
                 <CategoryIcon category={cat.id} />
@@ -492,7 +517,7 @@ export function TypingArena({
 
           {/* Modes & Action Buttons */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center rounded-xl bg-obsidian-950 p-1">
+            <div className="flex items-center rounded-xl bg-slate-100 p-1 dark:bg-obsidian-950">
               {MODES.map((item) => (
                 <button
                   key={item.value}
@@ -502,11 +527,11 @@ export function TypingArena({
                   className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
                     mode === item.value
                       ? item.value === 'sudden_death'
-                        ? 'bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/40'
+                        ? 'bg-rose-500/15 text-rose-700 ring-1 ring-rose-500/40 dark:bg-rose-500/20 dark:text-rose-300'
                         : item.value === 'blind'
-                          ? 'bg-purple-500/20 text-purple-300 ring-1 ring-purple-500/40'
-                          : 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
-                      : 'text-slate-400 hover:text-slate-200'
+                          ? 'bg-purple-500/15 text-purple-700 ring-1 ring-purple-500/40 dark:bg-purple-500/20 dark:text-purple-300'
+                          : 'bg-white text-emerald-700 shadow-sm ring-1 ring-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-300 dark:ring-emerald-500/40'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
                   }`}
                 >
                   {item.value === 'blind' && <EyeOff className="h-3.5 w-3.5" />}
@@ -522,8 +547,8 @@ export function TypingArena({
               onClick={() => setShowGuide((v) => !v)}
               className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-medium transition ${
                 showGuide
-                  ? 'border-sky-500/40 bg-sky-500/15 text-sky-300'
-                  : 'border-slate-700/80 bg-obsidian-950 text-slate-400 hover:text-white'
+                  ? 'border-sky-500/40 bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                  : 'border-slate-200 bg-slate-50 text-slate-600 hover:text-slate-900 dark:border-slate-700/80 dark:bg-obsidian-950 dark:text-slate-400 dark:hover:text-white'
               }`}
               title="Показать / скрыть разбор кода"
             >
@@ -533,13 +558,13 @@ export function TypingArena({
 
             <button
               type="button"
-              onClick={() => setSoundEnabled((v) => !v)}
-              className="rounded-xl border border-slate-700/80 bg-obsidian-950 p-2 text-slate-300 transition hover:border-slate-600 hover:text-white"
-              title={soundEnabled ? 'Выключить звук клавиш' : 'Включить звук клавиш'}
+              onClick={() => updateSoundPrefs({ ...soundPrefs, enabled: !soundPrefs.enabled })}
+              className="rounded-xl border border-slate-200 bg-slate-50 p-2 text-slate-600 transition hover:border-slate-300 hover:text-slate-900 dark:border-slate-700/80 dark:bg-obsidian-950 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:text-white"
+              title={soundPrefs.enabled ? 'Выключить звук клавиш' : 'Включить звук клавиш'}
               aria-label="Переключить звук"
             >
-              {soundEnabled ? (
-                <Volume2 className="h-4 w-4 text-emerald-400" />
+              {soundPrefs.enabled ? (
+                <Volume2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
               ) : (
                 <VolumeX className="h-4 w-4" />
               )}
@@ -547,9 +572,20 @@ export function TypingArena({
 
             <button
               type="button"
+              onClick={() => setSoundModalOpen(true)}
+              className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700 transition hover:border-slate-300 hover:text-slate-950 dark:border-slate-700/80 dark:bg-obsidian-950 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:text-white"
+              title="Выбрать звуки нажатий и ошибок"
+            >
+              <Sliders className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span className="hidden sm:inline">Звуки</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => resetRun(true)}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-obsidian-950 px-2.5 py-2 text-xs font-medium text-slate-300 transition hover:border-slate-600 hover:text-white"
+              className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-900 dark:border-slate-700/80 dark:bg-obsidian-950 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:text-white"
               title="Сбросить (Esc)"
+              aria-label="Сбросить"
             >
               <RotateCcw className="h-3.5 w-3.5" />
             </button>
@@ -557,7 +593,7 @@ export function TypingArena({
             <button
               type="button"
               onClick={handleRandomSnippet}
-              className="rounded-xl border border-slate-700/80 bg-obsidian-950 p-2 text-slate-300 transition hover:border-slate-600 hover:text-white"
+              className="rounded-xl border border-slate-200 bg-slate-50 p-2 text-slate-600 transition hover:border-slate-300 hover:text-slate-900 dark:border-slate-700/80 dark:bg-obsidian-950 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:text-white"
               title="Случайный урок"
               aria-label="Случайный урок"
             >
@@ -567,7 +603,7 @@ export function TypingArena({
         </div>
 
         {/* Language Pills + Difficulty + Progressive Lesson Selector */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-800/70 pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-200 pt-3 dark:border-slate-800/70">
           <div className="flex flex-wrap items-center gap-1.5">
             {categoryTracks.map((track) => {
               const count = snippetCountByLang.get(track.id) ?? 0;
@@ -583,15 +619,17 @@ export function TypingArena({
                   }}
                   className={`flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
                     active
-                      ? 'bg-emerald-500 text-obsidian-950 shadow-sm shadow-emerald-500/30'
-                      : 'border border-slate-800 bg-obsidian-950/90 text-slate-300 hover:border-slate-700 hover:text-white'
+                      ? 'bg-emerald-500 text-white shadow-sm shadow-emerald-500/30 dark:text-obsidian-950'
+                      : 'border border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:text-slate-950 dark:border-slate-800 dark:bg-obsidian-950/90 dark:text-slate-300 dark:hover:border-slate-700 dark:hover:text-white'
                   }`}
                 >
                   <span>{track.label}</span>
                   {count > 0 && (
                     <span
                       className={`rounded px-1 py-0.2 font-mono text-[10px] ${
-                        active ? 'bg-obsidian-950/20 text-obsidian-950' : 'bg-slate-800 text-slate-400'
+                        active
+                          ? 'bg-white/25 text-white dark:bg-obsidian-950/20 dark:text-obsidian-950'
+                          : 'bg-slate-200/80 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
                       }`}
                     >
                       {count}
@@ -610,7 +648,7 @@ export function TypingArena({
                 setSnippetIdx(0);
               }}
               aria-label="Уровень сложности"
-              className="rounded-xl border border-slate-700/80 bg-obsidian-950 px-2.5 py-1.5 text-xs font-medium text-slate-200 outline-none focus:border-emerald-500"
+              className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-emerald-500 dark:border-slate-700/80 dark:bg-obsidian-950 dark:text-slate-200"
             >
               {DIFFICULTIES.map((d) => (
                 <option key={d.value} value={d.value}>
@@ -623,7 +661,7 @@ export function TypingArena({
               value={safeIdx}
               onChange={(e) => setSnippetIdx(Number(e.target.value))}
               aria-label="Выбор урока"
-              className="max-w-[260px] rounded-xl border border-slate-700/80 bg-obsidian-950 px-2.5 py-1.5 text-xs font-medium text-slate-200 outline-none focus:border-emerald-500"
+              className="max-w-[260px] rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-emerald-500 dark:border-slate-700/80 dark:bg-obsidian-950 dark:text-slate-200"
             >
               {filteredSnippets.map((snip, idx) => (
                 <option key={snip.id} value={idx}>
@@ -635,7 +673,7 @@ export function TypingArena({
             <button
               type="button"
               onClick={handleNextSnippet}
-              className="flex items-center gap-1 rounded-xl bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-500/30 transition hover:bg-emerald-500/25"
+              className="flex items-center gap-1 rounded-xl bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-500/30 transition hover:bg-emerald-500/25 dark:text-emerald-300"
             >
               Следующий
               <ArrowRight className="h-3.5 w-3.5" />
@@ -646,62 +684,66 @@ export function TypingArena({
 
       {/* Live Telemetry HUD */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-2xl border border-slate-800/80 bg-obsidian-900/60 p-3.5">
-          <div className="flex items-center justify-between text-xs text-slate-400">
+        <div className="rounded-2xl border border-slate-200 bg-white/85 p-3.5 shadow-sm dark:border-slate-800/80 dark:bg-obsidian-900/60">
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span className="flex items-center gap-1.5">
-              <Gauge className="h-3.5 w-3.5 text-emerald-400" />
+              <Gauge className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
               WPM
             </span>
-            <span className="font-mono text-[10px] text-slate-500">
+            <span className="font-mono text-[10px] text-slate-400 dark:text-slate-500">
               RAW {Math.round(liveMetrics.rawWpm)}
             </span>
           </div>
-          <div className="mt-1 font-mono text-2xl font-bold text-emerald-400">
+          <div className="mt-1 font-mono text-2xl font-bold text-emerald-600 dark:text-emerald-400">
             {Math.round(liveMetrics.wpm)}
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-800/80 bg-obsidian-900/60 p-3.5">
-          <div className="flex items-center justify-between text-xs text-slate-400">
+        <div className="rounded-2xl border border-slate-200 bg-white/85 p-3.5 shadow-sm dark:border-slate-800/80 dark:bg-obsidian-900/60">
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span className="flex items-center gap-1.5">
-              <Target className="h-3.5 w-3.5 text-sky-400" />
+              <Target className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
               Точность
             </span>
-            <span className="font-mono text-[10px] text-rose-400">
+            <span className="font-mono text-[10px] text-rose-600 dark:text-rose-400">
               {charsIncorrect > 0 ? `${charsIncorrect} ош.` : 'чисто'}
             </span>
           </div>
-          <div className="mt-1 font-mono text-2xl font-bold text-white">
+          <div className="mt-1 font-mono text-2xl font-bold text-slate-900 dark:text-white">
             {liveMetrics.accuracy.toFixed(1)}%
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-800/80 bg-obsidian-900/60 p-3.5">
-          <div className="flex items-center justify-between text-xs text-slate-400">
+        <div className="rounded-2xl border border-slate-200 bg-white/85 p-3.5 shadow-sm dark:border-slate-800/80 dark:bg-obsidian-900/60">
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span className="flex items-center gap-1.5">
-              <Flame className="h-3.5 w-3.5 text-amber-400" />
+              <Flame className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
               Серия
             </span>
-            <span className="font-mono text-[10px] text-slate-500">MAX x{maxStreak}</span>
+            <span className="font-mono text-[10px] text-slate-400 dark:text-slate-500">
+              MAX x{maxStreak}
+            </span>
           </div>
-          <div className="mt-1 font-mono text-2xl font-bold text-amber-300">x{streak}</div>
+          <div className="mt-1 font-mono text-2xl font-bold text-amber-600 dark:text-amber-300">
+            x{streak}
+          </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-800/80 bg-obsidian-900/60 p-3.5">
-          <div className="flex items-center justify-between text-xs text-slate-400">
+        <div className="rounded-2xl border border-slate-200 bg-white/85 p-3.5 shadow-sm dark:border-slate-800/80 dark:bg-obsidian-900/60">
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span className="flex items-center gap-1.5">
-              <Zap className="h-3.5 w-3.5 text-purple-400" />
+              <Zap className="h-3.5 w-3.5 text-purple-600 dark:text-purple-400" />
               Прогресс
             </span>
-            <span className="font-mono text-[10px] text-slate-500">
+            <span className="font-mono text-[10px] text-slate-400 dark:text-slate-500">
               {(elapsedMs / 1000).toFixed(1)}s
             </span>
           </div>
           <div className="mt-1 flex items-center gap-2.5">
-            <span className="font-mono text-2xl font-bold text-white">
+            <span className="font-mono text-2xl font-bold text-slate-900 dark:text-white">
               {liveMetrics.progress}%
             </span>
-            <div className="h-2 flex-1 overflow-hidden rounded-full bg-obsidian-950">
+            <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-obsidian-950">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-sky-400 transition-all duration-150"
                 style={{ width: `${liveMetrics.progress}%` }}
@@ -713,8 +755,8 @@ export function TypingArena({
 
       {/* Wrong Keyboard Layout Alert */}
       {layoutWarning && (
-        <div className="flex items-center gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs font-medium text-amber-200">
-          <Languages className="h-4 w-4 shrink-0 text-amber-400" />
+        <div className="flex items-center gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs font-medium text-amber-900 dark:text-amber-200">
+          <Languages className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
           <span>{layoutWarning}</span>
         </div>
       )}
@@ -722,25 +764,25 @@ export function TypingArena({
       {/* Interactive Code / Text Editor Surface */}
       <div
         onClick={() => textareaRef.current?.focus()}
-        className={`code-grid-bg relative cursor-text overflow-hidden rounded-2xl border bg-obsidian-900/85 shadow-2xl transition ${
+        className={`code-grid-bg relative cursor-text overflow-hidden rounded-2xl border bg-white shadow-xl transition dark:bg-obsidian-900/85 dark:shadow-2xl ${
           status === 'failed'
-            ? 'border-rose-500/60 shadow-rose-950/30'
+            ? 'border-rose-500/60 shadow-rose-500/10 dark:shadow-rose-950/30'
             : focused
-              ? 'border-emerald-500/50 shadow-emerald-950/20'
-              : 'border-slate-800'
+              ? 'border-emerald-500/60 shadow-emerald-500/10 dark:border-emerald-500/50 dark:shadow-emerald-950/20'
+              : 'border-slate-200 dark:border-slate-800'
         }`}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-obsidian-950/80 px-4 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/95 px-4 py-2.5 dark:border-slate-800/80 dark:bg-obsidian-950/80">
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-rose-500/70" />
-              <span className="h-2.5 w-2.5 rounded-full bg-amber-500/70" />
-              <span className="h-2.5 w-2.5 rounded-full bg-emerald-500/70" />
+              <span className="h-2.5 w-2.5 rounded-full bg-rose-500/80" />
+              <span className="h-2.5 w-2.5 rounded-full bg-amber-500/80" />
+              <span className="h-2.5 w-2.5 rounded-full bg-emerald-500/80" />
             </div>
-            <span className="font-mono text-xs font-semibold text-white">
+            <span className="font-mono text-xs font-semibold text-slate-900 dark:text-white">
               {currentSnippet?.title ?? 'Snippet'}
             </span>
-            <span className="rounded-md bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-slate-300">
+            <span className="rounded-md bg-slate-200/80 px-2 py-0.5 font-mono text-[10px] text-slate-700 dark:bg-slate-800 dark:text-slate-300">
               {trackMeta.label}
             </span>
             <span
@@ -752,12 +794,12 @@ export function TypingArena({
 
           <div className="flex items-center gap-2 font-mono text-[11px] text-slate-500">
             {mode === 'blind' && (
-              <span className="rounded-md bg-purple-500/15 px-2 py-0.5 text-purple-300">
+              <span className="rounded-md bg-purple-500/15 px-2 py-0.5 text-purple-700 dark:text-purple-300">
                 BLIND MASK ON
               </span>
             )}
             {mode === 'sudden_death' && (
-              <span className="rounded-md bg-rose-500/15 px-2 py-0.5 text-rose-300">
+              <span className="rounded-md bg-rose-500/15 px-2 py-0.5 text-rose-700 dark:text-rose-300">
                 NO MISTAKES
               </span>
             )}
@@ -782,8 +824,8 @@ export function TypingArena({
 
         <div className="relative p-5 font-mono text-[15px] leading-7 sm:p-7 sm:text-base sm:leading-8">
           {!focused && status !== 'completed' && status !== 'failed' && (
-            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-obsidian-950/55 backdrop-blur-[2px]">
-              <div className="flex items-center gap-2.5 rounded-xl border border-emerald-500/40 bg-obsidian-900/95 px-4 py-2.5 text-sm font-medium text-emerald-300 shadow-lg">
+            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-slate-100/70 backdrop-blur-[2px] dark:bg-obsidian-950/55">
+              <div className="flex items-center gap-2.5 rounded-xl border border-emerald-500/40 bg-white/95 px-4 py-2.5 text-sm font-medium text-emerald-700 shadow-lg dark:bg-obsidian-900/95 dark:text-emerald-300">
                 <Keyboard className="h-4 w-4" />
                 Кликните сюда и начните печатать ({trackMeta.script === 'latin' ? 'EN' : 'RU / KZ'})
               </div>
@@ -793,7 +835,7 @@ export function TypingArena({
           <div className="overflow-x-auto select-none">
             {lines.map((line, lineIdx) => (
               <div key={lineIdx} className="flex">
-                <span className="mr-5 w-6 shrink-0 text-right text-xs leading-7 text-slate-600 sm:leading-8">
+                <span className="mr-5 w-6 shrink-0 text-right text-xs leading-7 text-slate-400 dark:text-slate-600 sm:leading-8">
                   {lineIdx + 1}
                 </span>
                 <div className="whitespace-pre-wrap break-all">
@@ -803,25 +845,25 @@ export function TypingArena({
                     const isCurrent = globalIdx === cursor && status !== 'completed';
                     const isNewline = ch === '\n';
 
-                    let charClass = 'text-slate-500';
+                    let charClass = 'text-slate-400 dark:text-slate-500';
                     let displayChar = isNewline ? '↵' : ch;
 
                     if (entry) {
                       if (isBlindMasked) {
-                        charClass = 'text-purple-300/90';
+                        charClass = 'text-purple-600 dark:text-purple-300/90';
                         if (!isNewline && ch !== ' ') {
                           displayChar = '•';
                         }
                       } else if (entry.correct) {
                         charClass = entry.autoIndented
-                          ? 'text-emerald-500/50'
-                          : 'text-emerald-300';
+                          ? 'text-emerald-600/45 dark:text-emerald-500/50'
+                          : 'text-emerald-600 dark:text-emerald-300';
                       } else {
                         charClass =
-                          'rounded bg-rose-500/25 text-rose-300 underline decoration-rose-400';
+                          'rounded bg-rose-500/15 text-rose-700 underline decoration-rose-500 dark:bg-rose-500/25 dark:text-rose-300 dark:decoration-rose-400';
                       }
                     } else if (isCurrent) {
-                      charClass = 'text-white';
+                      charClass = 'text-slate-950 dark:text-white';
                     }
 
                     return (
@@ -832,7 +874,7 @@ export function TypingArena({
                         } ${charClass}`}
                       >
                         {isCurrent && focused && (
-                          <span className="caret-pulse absolute -left-[1px] top-1 bottom-1 w-[2px] rounded-full bg-emerald-400 shadow-[0_0_8px_#10b981]" />
+                          <span className="caret-pulse absolute -left-[1px] top-1 bottom-1 w-[2px] rounded-full bg-emerald-500 shadow-[0_0_8px_#10b981] dark:bg-emerald-400" />
                         )}
                         {displayChar}
                       </span>
@@ -847,20 +889,20 @@ export function TypingArena({
 
       {/* Educational Code Breakdown Card */}
       {showGuide && currentSnippet && status !== 'completed' && (
-        <div className="rounded-2xl border border-slate-800/80 bg-obsidian-900/70 p-4 sm:p-5">
+        <div className="rounded-2xl border border-slate-200 bg-white/85 p-4 shadow-sm dark:border-slate-800/80 dark:bg-obsidian-900/70 sm:p-5">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <BookOpen className="h-4 w-4 text-sky-400" />
-              <span className="text-xs font-bold uppercase tracking-wider text-sky-300">
+              <BookOpen className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+              <span className="text-xs font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
                 Что делает этот код · {currentSnippet.topic || currentSnippet.title}
               </span>
             </div>
-            <span className="font-mono text-[11px] text-slate-400">
+            <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
               Урок {safeIdx + 1} из {filteredSnippets.length}
             </span>
           </div>
 
-          <p className="text-sm leading-relaxed text-slate-300">
+          <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-300">
             {currentSnippet.summary || trackMeta.hint}
           </p>
 
@@ -872,7 +914,7 @@ export function TypingArena({
               {currentSnippet.keyConcepts.map((concept) => (
                 <span
                   key={concept}
-                  className="rounded-lg border border-slate-700/80 bg-obsidian-950 px-2.5 py-1 font-mono text-[11px] text-emerald-300"
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-[11px] text-emerald-700 dark:border-slate-700/80 dark:bg-obsidian-950 dark:text-emerald-300"
                 >
                   {concept}
                 </span>
@@ -886,14 +928,14 @@ export function TypingArena({
       {status === 'failed' && (
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-5">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-rose-500/20 text-rose-400">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-rose-500/20 text-rose-600 dark:text-rose-400">
               <AlertTriangle className="h-6 w-6" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-rose-200">
+              <h3 className="text-base font-bold text-rose-900 dark:text-rose-200">
                 Sudden Death — забег остановлен на первой ошибке!
               </h3>
-              <p className="text-xs text-rose-300/80">
+              <p className="text-xs text-rose-700 dark:text-rose-300/80">
                 Пройдено {liveMetrics.progress}% сниппета со скоростью{' '}
                 {Math.round(liveMetrics.wpm)} WPM. Нажмите Esc или «Сброс», чтобы попробовать снова.
               </p>
@@ -909,35 +951,37 @@ export function TypingArena({
         </div>
       )}
 
-      {/* Completed Summary, Learning Recap & Next Steps */}
+      {/* Completed Summary, Record Replacement Status & Learning Recap */}
       {status === 'completed' && (
-        <div className="space-y-4 rounded-2xl border border-emerald-500/35 bg-obsidian-900/90 p-5 shadow-xl shadow-emerald-950/20">
+        <div className="space-y-4 rounded-2xl border border-emerald-500/35 bg-white p-5 shadow-xl dark:bg-obsidian-900/90 dark:shadow-emerald-950/20">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-lg font-bold text-white">Забег завершён!</h3>
-              <p className="text-xs text-slate-400">
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white">Забег завершён!</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
                 {trackMeta.label} · «{currentSnippet?.title}» · режим{' '}
                 <span className="font-mono">{mode}</span>
               </p>
             </div>
 
             {user ? (
-              <div className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300">
+              <div className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
                 <Database className="h-3.5 w-3.5" />
                 {saving
-                  ? 'Сохранение в Neon PostgreSQL...'
-                  : 'Сохранено в глобальный рейтинг (Neon PostgreSQL)'}
+                  ? 'Синхронизация с Neon PostgreSQL...'
+                  : saveOutcome?.isNewRecord
+                    ? 'Новый рекорд перезаписан в Neon PostgreSQL'
+                    : 'Прежний лучший рекорд сохранён в Neon PostgreSQL'}
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-1.5 text-xs text-sky-200">
-                  <HardDrive className="h-3.5 w-3.5 text-sky-400" />
-                  Сохранено локально в браузере · не отправляется в БД
+                <span className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-1.5 text-xs text-sky-800 dark:text-sky-200">
+                  <HardDrive className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                  Локально в браузере (1 рекорд на язык) · в БД не уходит
                 </span>
                 <button
                   type="button"
                   onClick={onOpenAuth}
-                  className="rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-obsidian-950 transition hover:bg-emerald-400"
+                  className="rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-600 dark:text-obsidian-950 dark:hover:bg-emerald-400"
                 >
                   Войти для глобального топа
                 </button>
@@ -945,28 +989,61 @@ export function TypingArena({
             )}
           </div>
 
+          {/* Explicit 1-Record-Per-Language Feedback Banner */}
+          {saveOutcome && (
+            <div
+              className={`flex items-center gap-2.5 rounded-xl border px-4 py-3 text-xs font-medium ${
+                saveOutcome.isNewRecord
+                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700/80 dark:bg-obsidian-950/70 dark:text-slate-300'
+              }`}
+            >
+              <Trophy
+                className={`h-4 w-4 shrink-0 ${
+                  saveOutcome.isNewRecord
+                    ? 'text-amber-500 dark:text-amber-400'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              />
+              {saveOutcome.isNewRecord ? (
+                <span>
+                  <strong>Новый личный рекорд по {trackMeta.label}!</strong>{' '}
+                  {saveOutcome.previousBestWpm !== null
+                    ? `Предыдущий рекорд (${Math.round(saveOutcome.previousBestWpm)} WPM) заменён на ${Math.round(liveMetrics.wpm)} WPM.`
+                    : `Первый сохранённый рекорд по этому языку: ${Math.round(liveMetrics.wpm)} WPM.`}
+                </span>
+              ) : (
+                <span>
+                  Текущий рекорд по <strong>{trackMeta.label}</strong> (
+                  <strong>{Math.round(saveOutcome.previousBestWpm ?? 0)} WPM</strong>) остался
+                  нетронутым — более слабая попытка не занимает место в БД.
+                </span>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="rounded-xl bg-obsidian-950/80 p-3">
+            <div className="rounded-xl bg-slate-100 p-3 dark:bg-obsidian-950/80">
               <div className="text-[11px] uppercase tracking-wider text-slate-500">Чистый WPM</div>
-              <div className="font-mono text-2xl font-bold text-emerald-400">
+              <div className="font-mono text-2xl font-bold text-emerald-600 dark:text-emerald-400">
                 {Math.round(liveMetrics.wpm)}
               </div>
             </div>
-            <div className="rounded-xl bg-obsidian-950/80 p-3">
+            <div className="rounded-xl bg-slate-100 p-3 dark:bg-obsidian-950/80">
               <div className="text-[11px] uppercase tracking-wider text-slate-500">Raw WPM</div>
-              <div className="font-mono text-2xl font-bold text-slate-200">
+              <div className="font-mono text-2xl font-bold text-slate-800 dark:text-slate-200">
                 {Math.round(liveMetrics.rawWpm)}
               </div>
             </div>
-            <div className="rounded-xl bg-obsidian-950/80 p-3">
+            <div className="rounded-xl bg-slate-100 p-3 dark:bg-obsidian-950/80">
               <div className="text-[11px] uppercase tracking-wider text-slate-500">Точность</div>
-              <div className="font-mono text-2xl font-bold text-sky-300">
+              <div className="font-mono text-2xl font-bold text-sky-600 dark:text-sky-300">
                 {liveMetrics.accuracy.toFixed(1)}%
               </div>
             </div>
-            <div className="rounded-xl bg-obsidian-950/80 p-3">
+            <div className="rounded-xl bg-slate-100 p-3 dark:bg-obsidian-950/80">
               <div className="text-[11px] uppercase tracking-wider text-slate-500">Время</div>
-              <div className="font-mono text-2xl font-bold text-white">
+              <div className="font-mono text-2xl font-bold text-slate-900 dark:text-white">
                 {(elapsedMs / 1000).toFixed(1)}s
               </div>
             </div>
@@ -974,17 +1051,17 @@ export function TypingArena({
 
           {currentSnippet && (
             <div className="rounded-xl border border-sky-500/25 bg-sky-500/5 p-4">
-              <div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-300">
+              <div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
                 <Sparkles className="h-3.5 w-3.5" />
                 Что вы только что закрепили: {currentSnippet.topic || currentSnippet.title}
               </div>
-              <p className="text-sm text-slate-300">{currentSnippet.summary}</p>
+              <p className="text-sm text-slate-700 dark:text-slate-300">{currentSnippet.summary}</p>
               {currentSnippet.keyConcepts && currentSnippet.keyConcepts.length > 0 && (
                 <div className="mt-2.5 flex flex-wrap gap-1.5">
                   {currentSnippet.keyConcepts.map((concept) => (
                     <span
                       key={concept}
-                      className="rounded-md bg-obsidian-950 px-2 py-0.5 font-mono text-[11px] text-emerald-300 ring-1 ring-slate-800"
+                      className="rounded-md bg-white px-2 py-0.5 font-mono text-[11px] text-emerald-700 ring-1 ring-slate-200 dark:bg-obsidian-950 dark:text-emerald-300 dark:ring-slate-800"
                     >
                       {concept}
                     </span>
@@ -1000,7 +1077,7 @@ export function TypingArena({
             <button
               type="button"
               onClick={() => resetRun(true)}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-obsidian-950 px-4 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500"
+              className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-4 py-2 text-xs font-medium text-slate-700 transition hover:border-slate-400 dark:border-slate-700 dark:bg-obsidian-950 dark:text-slate-200 dark:hover:border-slate-500"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               Повторить
@@ -1009,7 +1086,7 @@ export function TypingArena({
               <button
                 type="button"
                 onClick={handlePracticeBlindSame}
-                className="flex items-center gap-1.5 rounded-xl border border-purple-500/40 bg-purple-500/15 px-4 py-2 text-xs font-semibold text-purple-200 transition hover:bg-purple-500/25"
+                className="flex items-center gap-1.5 rounded-xl border border-purple-500/40 bg-purple-500/15 px-4 py-2 text-xs font-semibold text-purple-800 transition hover:bg-purple-500/25 dark:text-purple-200"
               >
                 <EyeOff className="h-3.5 w-3.5" />
                 Закрепить вслепую (Blind)
@@ -1018,13 +1095,21 @@ export function TypingArena({
             <button
               type="button"
               onClick={handleNextSnippet}
-              className="flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-obsidian-950 transition hover:bg-emerald-400"
+              className="flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-600 dark:text-obsidian-950 dark:hover:bg-emerald-400"
             >
               Следующий урок
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
+      )}
+
+      {soundModalOpen && (
+        <SoundSettingsModal
+          prefs={soundPrefs}
+          onChange={updateSoundPrefs}
+          onClose={() => setSoundModalOpen(false)}
+        />
       )}
     </div>
   );

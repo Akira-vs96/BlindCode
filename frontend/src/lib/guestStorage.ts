@@ -1,7 +1,13 @@
 import type { GameMode, Language, TypingRun, UserStats } from '../types';
 
 const STORAGE_KEY = 'blindcode_guest_runs_v1';
-const MAX_LOCAL_RUNS = 60;
+
+function isBetterRun(candidate: TypingRun, current: TypingRun): boolean {
+  if (candidate.wpm !== current.wpm) {
+    return candidate.wpm > current.wpm;
+  }
+  return candidate.accuracy >= current.accuracy;
+}
 
 export function loadGuestRuns(): TypingRun[] {
   try {
@@ -9,30 +15,64 @@ export function loadGuestRuns(): TypingRun[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return (parsed as Array<Omit<TypingRun, 'language'> & { language: string }>).map((run) => ({
-      ...run,
-      language: (run.language === 'text' ? 'text_en' : run.language) as Language,
-    }));
+
+    // Keep strictly 1 best record per language even for older localStorage payloads
+    const bestByLang = new Map<Language, TypingRun>();
+    for (const item of parsed as Array<Omit<TypingRun, 'language'> & { language: string }>) {
+      const lang = (item.language === 'text' ? 'text_en' : item.language) as Language;
+      const normalized: TypingRun = { ...item, language: lang };
+      const existing = bestByLang.get(lang);
+      if (!existing || isBetterRun(normalized, existing)) {
+        bestByLang.set(lang, normalized);
+      }
+    }
+
+    return Array.from(bestByLang.values()).sort((a, b) =>
+      b.wpm !== a.wpm ? b.wpm - a.wpm : b.accuracy - a.accuracy
+    );
   } catch {
     return [];
   }
 }
 
-export function saveGuestRun(run: Omit<TypingRun, 'id' | 'createdAt' | 'source'>): TypingRun {
-  const entry: TypingRun = {
+export function saveGuestRun(run: Omit<TypingRun, 'id' | 'createdAt' | 'source'>): {
+  run: TypingRun;
+  isNewRecord: boolean;
+  previousBestWpm: number | null;
+} {
+  const existingAll = loadGuestRuns();
+  const prevBest = existingAll.find((r) => r.language === run.language) ?? null;
+
+  const candidate: TypingRun = {
     ...run,
     id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     createdAt: new Date().toISOString(),
     source: 'local',
   };
-  const existing = loadGuestRuns();
-  const next = [entry, ...existing].slice(0, MAX_LOCAL_RUNS);
+
+  if (prevBest && !isBetterRun(candidate, prevBest)) {
+    return {
+      run: prevBest,
+      isNewRecord: false,
+      previousBestWpm: prevBest.wpm,
+    };
+  }
+
+  const next = [candidate, ...existingAll.filter((r) => r.language !== run.language)].sort((a, b) =>
+    b.wpm !== a.wpm ? b.wpm - a.wpm : b.accuracy - a.accuracy
+  );
+
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   } catch {
     // Ignore storage quota errors
   }
-  return entry;
+
+  return {
+    run: candidate,
+    isNewRecord: true,
+    previousBestWpm: prevBest ? prevBest.wpm : null,
+  };
 }
 
 export function clearGuestRuns(): void {
