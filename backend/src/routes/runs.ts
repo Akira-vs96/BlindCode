@@ -3,12 +3,13 @@ import { z } from 'zod';
 import { pool } from '../db/pool.js';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import { runSubmitRateLimiter } from '../middleware/security.js';
+import { SUPPORTED_LANGUAGES } from '../config/tracks.js';
 
 export const runsRouter = Router();
 
 const submitRunSchema = z.object({
   snippetId: z.string().uuid().nullable().optional(),
-  language: z.enum(['js', 'php', 'sql', 'text']),
+  language: z.enum(SUPPORTED_LANGUAGES),
   mode: z.enum(['standard', 'blind', 'sudden_death']).default('standard'),
   durationMs: z.number().int().min(1000).max(1_800_000),
   charsCorrect: z.number().int().min(5).max(50_000),

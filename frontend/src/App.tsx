@@ -290,7 +290,9 @@ export function App() {
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-500/80" />
             BlindCode · PostgreSQL 16 / Neon SSL · HTTPS & HSTS · Guest Local-Only Mode · Docker
           </span>
-          <span className="font-mono">JS · PHP · PostgreSQL · Blind Typing</span>
+          <span className="font-mono">
+            Python · JS · TS · PHP · Go · Java · C# · Rust · React/HTML/CSS · PGSQL · MySQL · Mongo · Redis · EN/RU/KZ
+          </span>
         </div>
       </footer>
 

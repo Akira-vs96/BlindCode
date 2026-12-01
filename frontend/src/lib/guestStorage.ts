@@ -9,7 +9,10 @@ export function loadGuestRuns(): TypingRun[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed as TypingRun[];
+    return (parsed as Array<Omit<TypingRun, 'language'> & { language: string }>).map((run) => ({
+      ...run,
+      language: (run.language === 'text' ? 'text_en' : run.language) as Language,
+    }));
   } catch {
     return [];
   }

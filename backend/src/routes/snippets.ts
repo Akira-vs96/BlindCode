@@ -1,12 +1,18 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { pool } from '../db/pool.js';
+import {
+  SUPPORTED_CATEGORIES,
+  SUPPORTED_DIFFICULTIES,
+  SUPPORTED_LANGUAGES,
+} from '../config/tracks.js';
 
 export const snippetsRouter = Router();
 
 const querySchema = z.object({
-  language: z.enum(['all', 'js', 'php', 'sql', 'text']).default('all'),
-  difficulty: z.enum(['all', 'easy', 'medium', 'hard']).default('all'),
+  category: z.enum(['all', ...SUPPORTED_CATEGORIES]).default('all'),
+  language: z.enum(['all', ...SUPPORTED_LANGUAGES]).default('all'),
+  difficulty: z.enum(['all', ...SUPPORTED_DIFFICULTIES]).default('all'),
 });
 
 snippetsRouter.get('/', async (req, res, next) => {
@@ -17,10 +23,14 @@ snippetsRouter.get('/', async (req, res, next) => {
       return;
     }
 
-    const { language, difficulty } = parsed.data;
+    const { category, language, difficulty } = parsed.data;
     const conditions: string[] = [];
     const params: unknown[] = [];
 
+    if (category !== 'all') {
+      params.push(category);
+      conditions.push(`category = $${params.length}`);
+    }
     if (language !== 'all') {
       params.push(language);
       conditions.push(`language = $${params.length}`);
@@ -36,13 +46,19 @@ snippetsRouter.get('/', async (req, res, next) => {
       slug: string;
       title: string;
       language: string;
+      category: string;
       difficulty: string;
+      stepOrder: number;
+      topic: string;
+      summary: string;
+      keyConcepts: string[];
       content: string;
     }>(
-      `SELECT id, slug, title, language, difficulty, content
+      `SELECT id, slug, title, language, category, difficulty,
+              step_order AS "stepOrder", topic, summary, key_concepts AS "keyConcepts", content
        FROM snippets
        ${where}
-       ORDER BY language, difficulty, title`,
+       ORDER BY category, language, step_order ASC, title ASC`,
       params
     );
 

@@ -1,4 +1,5 @@
 import { Database, HardDrive, Trash2, Gauge, Target, Flame, History } from 'lucide-react';
+import { getTrackMeta } from '../lib/tracks';
 import type { TypingRun, User, UserStats } from '../types';
 
 interface RecordsPanelProps {
@@ -125,7 +126,9 @@ export function RecordsPanel({
                     <td className="px-4 py-3 font-sans font-medium text-slate-200">
                       {run.snippetTitle}
                     </td>
-                    <td className="px-4 py-3 uppercase text-slate-400">{run.language}</td>
+                    <td className="px-4 py-3 font-sans text-xs text-slate-300">
+                      {getTrackMeta(run.language).label}
+                    </td>
                     <td className="px-4 py-3 text-slate-400">{run.mode}</td>
                     <td className="px-4 py-3 text-right font-bold text-emerald-400">
                       {Math.round(run.wpm)}

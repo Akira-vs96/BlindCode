@@ -1,24 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  BookOpen,
+  Code2,
+  Database,
   Eye,
   EyeOff,
   Flame,
   Gauge,
+  Globe,
+  HardDrive,
+  Keyboard,
+  Languages,
+  Layout,
   RotateCcw,
   Shuffle,
   Skull,
+  Sparkles,
   Target,
   Volume2,
   VolumeX,
   Zap,
-  Database,
-  HardDrive,
-  AlertTriangle,
-  Keyboard,
+  ArrowRight,
 } from 'lucide-react';
 import { playKeySound } from '../lib/sound';
+import { CATEGORIES, DIFFICULTY_META, TRACKS, getTrackMeta } from '../lib/tracks';
 import { WpmChart } from './WpmChart';
-import type { Difficulty, GameMode, Language, Snippet, User } from '../types';
+import type { Category, Difficulty, GameMode, Language, Snippet, User } from '../types';
 
 interface TypingArenaProps {
   snippets: Snippet[];
@@ -47,18 +55,12 @@ interface CharEntry {
   autoIndented?: boolean;
 }
 
-const LANGUAGES: Array<{ value: Language; label: string; short: string }> = [
-  { value: 'js', label: 'JavaScript', short: 'JS' },
-  { value: 'php', label: 'PHP', short: 'PHP' },
-  { value: 'sql', label: 'PostgreSQL', short: 'PGSQL' },
-  { value: 'text', label: 'Текст', short: 'TEXT' },
-];
-
 const DIFFICULTIES: Array<{ value: Difficulty | 'all'; label: string }> = [
-  { value: 'all', label: 'Любая' },
+  { value: 'all', label: 'Все уровни' },
   { value: 'easy', label: 'Easy' },
   { value: 'medium', label: 'Medium' },
   { value: 'hard', label: 'Hard' },
+  { value: 'expert', label: 'Expert' },
 ];
 
 const MODES: Array<{ value: GameMode; label: string; desc: string }> = [
@@ -67,16 +69,33 @@ const MODES: Array<{ value: GameMode; label: string; desc: string }> = [
   { value: 'sudden_death', label: 'Sudden Death', desc: 'До первой ошибки' },
 ];
 
+function isLatinLetter(ch: string): boolean {
+  return /^[a-zA-Z]$/.test(ch);
+}
+
+function isCyrillicLetter(ch: string): boolean {
+  return /^[а-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ]$/.test(ch);
+}
+
+function CategoryIcon({ category }: { category: Category }) {
+  if (category === 'code') return <Code2 className="h-3.5 w-3.5" />;
+  if (category === 'ui') return <Layout className="h-3.5 w-3.5" />;
+  if (category === 'db') return <Database className="h-3.5 w-3.5" />;
+  return <Globe className="h-3.5 w-3.5" />;
+}
+
 export function TypingArena({
   snippets,
   user,
   onRunComplete,
   onOpenAuth,
 }: TypingArenaProps) {
-  const [language, setLanguage] = useState<Language>('js');
+  const [category, setCategory] = useState<Category>('code');
+  const [language, setLanguage] = useState<Language>('python');
   const [difficulty, setDifficulty] = useState<Difficulty | 'all'>('all');
   const [mode, setMode] = useState<GameMode>('standard');
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [showGuide, setShowGuide] = useState(true);
   const [snippetIdx, setSnippetIdx] = useState(0);
 
   const [status, setStatus] = useState<RunStatus>('idle');
@@ -92,16 +111,31 @@ export function TypingArena({
   const [nowTick, setNowTick] = useState<number>(Date.now());
   const [wpmHistory, setWpmHistory] = useState<number[]>([]);
   const [saving, setSaving] = useState(false);
+  const [layoutWarning, setLayoutWarning] = useState<string | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const completedRef = useRef(false);
 
-  // Refs to read latest counters inside interval without resetting timer
   const liveStatsRef = useRef({ charsCorrect: 0, startTime: null as number | null });
   liveStatsRef.current = { charsCorrect, startTime };
 
+  const categoryTracks = useMemo(
+    () => TRACKS.filter((t) => t.category === category),
+    [category]
+  );
+
+  const snippetCountByLang = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of snippets) {
+      counts.set(s.language, (counts.get(s.language) ?? 0) + 1);
+    }
+    return counts;
+  }, [snippets]);
+
   const filteredSnippets = useMemo(() => {
-    const byLang = snippets.filter((s) => s.language === language);
+    const byLang = snippets
+      .filter((s) => s.language === language)
+      .sort((a, b) => (a.stepOrder ?? 1) - (b.stepOrder ?? 1));
     const byDiff =
       difficulty === 'all' ? byLang : byLang.filter((s) => s.difficulty === difficulty);
     if (byDiff.length > 0) return byDiff;
@@ -109,8 +143,11 @@ export function TypingArena({
     return snippets;
   }, [snippets, language, difficulty]);
 
-  const currentSnippet = filteredSnippets[snippetIdx % Math.max(1, filteredSnippets.length)];
+  const safeIdx = snippetIdx % Math.max(1, filteredSnippets.length);
+  const currentSnippet = filteredSnippets[safeIdx];
   const target = currentSnippet?.content ?? '';
+  const trackMeta = getTrackMeta(currentSnippet?.language ?? language);
+  const diffMeta = DIFFICULTY_META[currentSnippet?.difficulty ?? 'easy'];
 
   const resetRun = useCallback(
     (refocus = true) => {
@@ -125,6 +162,7 @@ export function TypingArena({
       setEndTime(null);
       setWpmHistory([]);
       setSaving(false);
+      setLayoutWarning(null);
       completedRef.current = false;
       if (refocus) {
         requestAnimationFrame(() => textareaRef.current?.focus());
@@ -165,7 +203,8 @@ export function TypingArena({
     const rawWpm = startTime ? Number(((totalTyped / 5) / minutes).toFixed(1)) : 0;
     const accuracy =
       totalTyped > 0 ? Number(((charsCorrect / totalTyped) * 100).toFixed(1)) : 100;
-    const progress = target.length > 0 ? Math.min(100, Math.round((cursor / target.length) * 100)) : 0;
+    const progress =
+      target.length > 0 ? Math.min(100, Math.round((cursor / target.length) * 100)) : 0;
     return { wpm, rawWpm, accuracy, progress };
   }, [charsCorrect, charsIncorrect, elapsedMs, startTime, cursor, target.length]);
 
@@ -209,12 +248,39 @@ export function TypingArena({
     [currentSnippet, mode, onRunComplete, soundEnabled]
   );
 
+  function handleSelectCategory(nextCat: Category) {
+    setCategory(nextCat);
+    const firstTrack = TRACKS.find((t) => t.category === nextCat);
+    if (firstTrack) {
+      setLanguage(firstTrack.id);
+    }
+    setDifficulty('all');
+    setSnippetIdx(0);
+  }
+
   function handleNextSnippet() {
     if (filteredSnippets.length <= 1) {
       resetRun(true);
       return;
     }
     setSnippetIdx((prev) => (prev + 1) % filteredSnippets.length);
+  }
+
+  function handleRandomSnippet() {
+    if (filteredSnippets.length <= 1) {
+      resetRun(true);
+      return;
+    }
+    let next = Math.floor(Math.random() * filteredSnippets.length);
+    if (next === safeIdx) {
+      next = (safeIdx + 1) % filteredSnippets.length;
+    }
+    setSnippetIdx(next);
+  }
+
+  function handlePracticeBlindSame() {
+    setMode('blind');
+    resetRun(true);
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -242,7 +308,6 @@ export function TypingArena({
 
       const nextEntries = [...entries];
       let nextCursor = cursor - 1;
-      // Step back over any auto-indented spaces at once so Backspace returns to '\n'
       while (nextCursor > 0 && nextEntries[nextCursor]?.autoIndented) {
         nextEntries[nextCursor] = null;
         nextCursor--;
@@ -267,7 +332,7 @@ export function TypingArena({
       const nextEntries = [...entries];
       let nextCursor = cursor;
       let addedCorrect = 0;
-      for (let i = 0; i < 2 && nextCursor < target.length && target[nextCursor] === ' '; i++) {
+      for (let i = 0; i < 4 && nextCursor < target.length && target[nextCursor] === ' '; i++) {
         nextEntries[nextCursor] = { expected: ' ', typed: ' ', correct: true };
         nextCursor++;
         addedCorrect++;
@@ -280,6 +345,7 @@ export function TypingArena({
       setCharsCorrect(nextCorrect);
       setStreak(nextStreak);
       setMaxStreak((prev) => Math.max(prev, nextStreak));
+      setLayoutWarning(null);
       if (soundEnabled) playKeySound('hit');
 
       if (nextCursor >= target.length) {
@@ -296,6 +362,25 @@ export function TypingArena({
     e.preventDefault();
     if (cursor >= target.length) return;
 
+    const expectedChar = target[cursor];
+
+    // Detect wrong keyboard layout (e.g., typing Russian/Kazakh on Python or Latin on RU/KZ text)
+    const wrongToCyrillic = isLatinLetter(expectedChar) && isCyrillicLetter(inputChar);
+    const wrongToLatin = isCyrillicLetter(expectedChar) && isLatinLetter(inputChar);
+    if (wrongToCyrillic || wrongToLatin) {
+      const msg = wrongToCyrillic
+        ? 'Переключите раскладку клавиатуры на EN (латиница)!'
+        : 'Переключите раскладку клавиатуры на RU / KZ!';
+      setLayoutWarning(msg);
+      if (soundEnabled) playKeySound('miss');
+      // Don't start timer or fail Sudden Death before user even begins on the first character
+      if (cursor === 0) {
+        return;
+      }
+    } else {
+      setLayoutWarning(null);
+    }
+
     const activeStart = startTime ?? Date.now();
     if (!startTime) {
       setStartTime(activeStart);
@@ -303,7 +388,6 @@ export function TypingArena({
       setStatus('running');
     }
 
-    const expectedChar = target[cursor];
     const isMatch = inputChar === expectedChar;
     const nextEntries = [...entries];
     nextEntries[cursor] = {
@@ -314,7 +398,6 @@ export function TypingArena({
 
     if (isMatch) {
       let nextCursor = cursor + 1;
-      // Auto-advance leading spaces right after a newline for smooth code typing ergonomics
       if (inputChar === '\n') {
         while (nextCursor < target.length && target[nextCursor] === ' ') {
           nextEntries[nextCursor] = {
@@ -360,7 +443,6 @@ export function TypingArena({
     }
   }
 
-  // Group characters by line so line numbers and newline markers align cleanly
   const lines = useMemo(() => {
     const result: Array<{ startIdx: number; chars: string[] }> = [];
     let currentLine: string[] = [];
@@ -384,105 +466,181 @@ export function TypingArena({
   const isBlindMasked = mode === 'blind' && status !== 'completed';
 
   return (
-    <div className="space-y-5">
-      {/* Configuration Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800/80 bg-obsidian-900/75 p-3.5 backdrop-blur-md">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center rounded-xl bg-obsidian-950 p-1">
-            {LANGUAGES.map((item) => (
+    <div className="space-y-4">
+      {/* Category & Mode Toolbar */}
+      <div className="space-y-3 rounded-2xl border border-slate-800/80 bg-obsidian-900/75 p-3.5 backdrop-blur-md">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          {/* Categories */}
+          <div className="flex flex-wrap items-center gap-1 rounded-xl bg-obsidian-950 p-1">
+            {CATEGORIES.map((cat) => (
               <button
-                key={item.value}
+                key={cat.id}
                 type="button"
-                onClick={() => {
-                  setLanguage(item.value);
-                  setSnippetIdx(0);
-                }}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                  language === item.value
+                title={cat.description}
+                onClick={() => handleSelectCategory(cat.id)}
+                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  category === cat.id
                     ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                {item.label}
+                <CategoryIcon category={cat.id} />
+                {cat.label}
               </button>
             ))}
           </div>
 
-          <div className="flex items-center rounded-xl bg-obsidian-950 p-1">
-            {DIFFICULTIES.map((item) => (
-              <button
-                key={item.value}
-                type="button"
-                onClick={() => {
-                  setDifficulty(item.value);
-                  setSnippetIdx(0);
-                }}
-                className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
-                  difficulty === item.value
-                    ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
+          {/* Modes & Action Buttons */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center rounded-xl bg-obsidian-950 p-1">
+              {MODES.map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  title={item.desc}
+                  onClick={() => setMode(item.value)}
+                  className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                    mode === item.value
+                      ? item.value === 'sudden_death'
+                        ? 'bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/40'
+                        : item.value === 'blind'
+                          ? 'bg-purple-500/20 text-purple-300 ring-1 ring-purple-500/40'
+                          : 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {item.value === 'blind' && <EyeOff className="h-3.5 w-3.5" />}
+                  {item.value === 'sudden_death' && <Skull className="h-3.5 w-3.5" />}
+                  {item.value === 'standard' && <Eye className="h-3.5 w-3.5" />}
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowGuide((v) => !v)}
+              className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-medium transition ${
+                showGuide
+                  ? 'border-sky-500/40 bg-sky-500/15 text-sky-300'
+                  : 'border-slate-700/80 bg-obsidian-950 text-slate-400 hover:text-white'
+              }`}
+              title="Показать / скрыть разбор кода"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Разбор</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSoundEnabled((v) => !v)}
+              className="rounded-xl border border-slate-700/80 bg-obsidian-950 p-2 text-slate-300 transition hover:border-slate-600 hover:text-white"
+              title={soundEnabled ? 'Выключить звук клавиш' : 'Включить звук клавиш'}
+              aria-label="Переключить звук"
+            >
+              {soundEnabled ? (
+                <Volume2 className="h-4 w-4 text-emerald-400" />
+              ) : (
+                <VolumeX className="h-4 w-4" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => resetRun(true)}
+              className="flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-obsidian-950 px-2.5 py-2 text-xs font-medium text-slate-300 transition hover:border-slate-600 hover:text-white"
+              title="Сбросить (Esc)"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleRandomSnippet}
+              className="rounded-xl border border-slate-700/80 bg-obsidian-950 p-2 text-slate-300 transition hover:border-slate-600 hover:text-white"
+              title="Случайный урок"
+              aria-label="Случайный урок"
+            >
+              <Shuffle className="h-3.5 w-3.5" />
+            </button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center rounded-xl bg-obsidian-950 p-1">
-            {MODES.map((item) => (
-              <button
-                key={item.value}
-                type="button"
-                title={item.desc}
-                onClick={() => setMode(item.value)}
-                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
-                  mode === item.value
-                    ? item.value === 'sudden_death'
-                      ? 'bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/40'
-                      : item.value === 'blind'
-                        ? 'bg-purple-500/20 text-purple-300 ring-1 ring-purple-500/40'
-                        : 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {item.value === 'blind' && <EyeOff className="h-3.5 w-3.5" />}
-                {item.value === 'sudden_death' && <Skull className="h-3.5 w-3.5" />}
-                {item.value === 'standard' && <Eye className="h-3.5 w-3.5" />}
-                {item.label}
-              </button>
-            ))}
+        {/* Language Pills + Difficulty + Progressive Lesson Selector */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-800/70 pt-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {categoryTracks.map((track) => {
+              const count = snippetCountByLang.get(track.id) ?? 0;
+              const active = language === track.id;
+              return (
+                <button
+                  key={track.id}
+                  type="button"
+                  title={track.hint}
+                  onClick={() => {
+                    setLanguage(track.id);
+                    setSnippetIdx(0);
+                  }}
+                  className={`flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                    active
+                      ? 'bg-emerald-500 text-obsidian-950 shadow-sm shadow-emerald-500/30'
+                      : 'border border-slate-800 bg-obsidian-950/90 text-slate-300 hover:border-slate-700 hover:text-white'
+                  }`}
+                >
+                  <span>{track.label}</span>
+                  {count > 0 && (
+                    <span
+                      className={`rounded px-1 py-0.2 font-mono text-[10px] ${
+                        active ? 'bg-obsidian-950/20 text-obsidian-950' : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
 
-          <button
-            type="button"
-            onClick={() => setSoundEnabled((v) => !v)}
-            className="rounded-xl border border-slate-700/80 bg-obsidian-950 p-2 text-slate-300 transition hover:border-slate-600 hover:text-white"
-            title={soundEnabled ? 'Выключить звук клавиш' : 'Включить звук клавиш'}
-            aria-label="Переключить звук"
-          >
-            {soundEnabled ? <Volume2 className="h-4 w-4 text-emerald-400" /> : <VolumeX className="h-4 w-4" />}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={difficulty}
+              onChange={(e) => {
+                setDifficulty(e.target.value as Difficulty | 'all');
+                setSnippetIdx(0);
+              }}
+              aria-label="Уровень сложности"
+              className="rounded-xl border border-slate-700/80 bg-obsidian-950 px-2.5 py-1.5 text-xs font-medium text-slate-200 outline-none focus:border-emerald-500"
+            >
+              {DIFFICULTIES.map((d) => (
+                <option key={d.value} value={d.value}>
+                  {d.label}
+                </option>
+              ))}
+            </select>
 
-          <button
-            type="button"
-            onClick={() => resetRun(true)}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-obsidian-950 px-3 py-2 text-xs font-medium text-slate-300 transition hover:border-slate-600 hover:text-white"
-            title="Сбросить (Esc)"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            Сброс
-          </button>
+            <select
+              value={safeIdx}
+              onChange={(e) => setSnippetIdx(Number(e.target.value))}
+              aria-label="Выбор урока"
+              className="max-w-[260px] rounded-xl border border-slate-700/80 bg-obsidian-950 px-2.5 py-1.5 text-xs font-medium text-slate-200 outline-none focus:border-emerald-500"
+            >
+              {filteredSnippets.map((snip, idx) => (
+                <option key={snip.id} value={idx}>
+                  Шаг {snip.stepOrder ?? idx + 1}: {snip.title} ({snip.difficulty})
+                </option>
+              ))}
+            </select>
 
-          <button
-            type="button"
-            onClick={handleNextSnippet}
-            className="flex items-center gap-1.5 rounded-xl bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-500/30 transition hover:bg-emerald-500/25"
-          >
-            <Shuffle className="h-3.5 w-3.5" />
-            Следующий
-          </button>
+            <button
+              type="button"
+              onClick={handleNextSnippet}
+              className="flex items-center gap-1 rounded-xl bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-500/30 transition hover:bg-emerald-500/25"
+            >
+              Следующий
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -494,7 +652,9 @@ export function TypingArena({
               <Gauge className="h-3.5 w-3.5 text-emerald-400" />
               WPM
             </span>
-            <span className="font-mono text-[10px] text-slate-500">RAW {Math.round(liveMetrics.rawWpm)}</span>
+            <span className="font-mono text-[10px] text-slate-500">
+              RAW {Math.round(liveMetrics.rawWpm)}
+            </span>
           </div>
           <div className="mt-1 font-mono text-2xl font-bold text-emerald-400">
             {Math.round(liveMetrics.wpm)}
@@ -551,6 +711,14 @@ export function TypingArena({
         </div>
       </div>
 
+      {/* Wrong Keyboard Layout Alert */}
+      {layoutWarning && (
+        <div className="flex items-center gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs font-medium text-amber-200">
+          <Languages className="h-4 w-4 shrink-0 text-amber-400" />
+          <span>{layoutWarning}</span>
+        </div>
+      )}
+
       {/* Interactive Code / Text Editor Surface */}
       <div
         onClick={() => textareaRef.current?.focus()}
@@ -562,19 +730,23 @@ export function TypingArena({
               : 'border-slate-800'
         }`}
       >
-        {/* Editor Window Chrome */}
-        <div className="flex items-center justify-between border-b border-slate-800/80 bg-obsidian-950/80 px-4 py-2.5">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-obsidian-950/80 px-4 py-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-full bg-rose-500/70" />
               <span className="h-2.5 w-2.5 rounded-full bg-amber-500/70" />
               <span className="h-2.5 w-2.5 rounded-full bg-emerald-500/70" />
             </div>
-            <span className="font-mono text-xs font-medium text-slate-300">
+            <span className="font-mono text-xs font-semibold text-white">
               {currentSnippet?.title ?? 'Snippet'}
             </span>
-            <span className="rounded-md bg-slate-800 px-2 py-0.5 font-mono text-[10px] uppercase text-slate-400">
-              {currentSnippet?.language} · {currentSnippet?.difficulty}
+            <span className="rounded-md bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-slate-300">
+              {trackMeta.label}
+            </span>
+            <span
+              className={`rounded-md px-2 py-0.5 font-mono text-[10px] ring-1 ${diffMeta.badgeClass}`}
+            >
+              {diffMeta.label}
             </span>
           </div>
 
@@ -589,11 +761,10 @@ export function TypingArena({
                 NO MISTAKES
               </span>
             )}
-            <span className="hidden sm:inline">Esc — сброс · Enter — новая строка</span>
+            <span className="hidden md:inline">Tab — отступ · Esc — сброс</span>
           </div>
         </div>
 
-        {/* Hidden input capturing keyboard strokes */}
         <textarea
           ref={textareaRef}
           value=""
@@ -609,13 +780,12 @@ export function TypingArena({
           className="sr-only"
         />
 
-        {/* Code Display */}
         <div className="relative p-5 font-mono text-[15px] leading-7 sm:p-7 sm:text-base sm:leading-8">
           {!focused && status !== 'completed' && status !== 'failed' && (
             <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-obsidian-950/55 backdrop-blur-[2px]">
               <div className="flex items-center gap-2.5 rounded-xl border border-emerald-500/40 bg-obsidian-900/95 px-4 py-2.5 text-sm font-medium text-emerald-300 shadow-lg">
                 <Keyboard className="h-4 w-4" />
-                Кликните сюда и начните печатать
+                Кликните сюда и начните печатать ({trackMeta.script === 'latin' ? 'EN' : 'RU / KZ'})
               </div>
             </div>
           )}
@@ -647,7 +817,8 @@ export function TypingArena({
                           ? 'text-emerald-500/50'
                           : 'text-emerald-300';
                       } else {
-                        charClass = 'rounded bg-rose-500/25 text-rose-300 underline decoration-rose-400';
+                        charClass =
+                          'rounded bg-rose-500/25 text-rose-300 underline decoration-rose-400';
                       }
                     } else if (isCurrent) {
                       charClass = 'text-white';
@@ -673,6 +844,43 @@ export function TypingArena({
           </div>
         </div>
       </div>
+
+      {/* Educational Code Breakdown Card */}
+      {showGuide && currentSnippet && status !== 'completed' && (
+        <div className="rounded-2xl border border-slate-800/80 bg-obsidian-900/70 p-4 sm:p-5">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <BookOpen className="h-4 w-4 text-sky-400" />
+              <span className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                Что делает этот код · {currentSnippet.topic || currentSnippet.title}
+              </span>
+            </div>
+            <span className="font-mono text-[11px] text-slate-400">
+              Урок {safeIdx + 1} из {filteredSnippets.length}
+            </span>
+          </div>
+
+          <p className="text-sm leading-relaxed text-slate-300">
+            {currentSnippet.summary || trackMeta.hint}
+          </p>
+
+          {currentSnippet.keyConcepts && currentSnippet.keyConcepts.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[11px] font-medium text-slate-500">
+                Запомнить синтаксис:
+              </span>
+              {currentSnippet.keyConcepts.map((concept) => (
+                <span
+                  key={concept}
+                  className="rounded-lg border border-slate-700/80 bg-obsidian-950 px-2.5 py-1 font-mono text-[11px] text-emerald-300"
+                >
+                  {concept}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Sudden Death Failure Banner */}
       {status === 'failed' && (
@@ -701,14 +909,15 @@ export function TypingArena({
         </div>
       )}
 
-      {/* Completed Summary & Telemetry */}
+      {/* Completed Summary, Learning Recap & Next Steps */}
       {status === 'completed' && (
         <div className="space-y-4 rounded-2xl border border-emerald-500/35 bg-obsidian-900/90 p-5 shadow-xl shadow-emerald-950/20">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-lg font-bold text-white">Забег завершён!</h3>
               <p className="text-xs text-slate-400">
-                Сниппет «{currentSnippet?.title}» · режим <span className="font-mono">{mode}</span>
+                {trackMeta.label} · «{currentSnippet?.title}» · режим{' '}
+                <span className="font-mono">{mode}</span>
               </p>
             </div>
 
@@ -763,6 +972,28 @@ export function TypingArena({
             </div>
           </div>
 
+          {currentSnippet && (
+            <div className="rounded-xl border border-sky-500/25 bg-sky-500/5 p-4">
+              <div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-300">
+                <Sparkles className="h-3.5 w-3.5" />
+                Что вы только что закрепили: {currentSnippet.topic || currentSnippet.title}
+              </div>
+              <p className="text-sm text-slate-300">{currentSnippet.summary}</p>
+              {currentSnippet.keyConcepts && currentSnippet.keyConcepts.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {currentSnippet.keyConcepts.map((concept) => (
+                    <span
+                      key={concept}
+                      className="rounded-md bg-obsidian-950 px-2 py-0.5 font-mono text-[11px] text-emerald-300 ring-1 ring-slate-800"
+                    >
+                      {concept}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           <WpmChart points={wpmHistory} />
 
           <div className="flex flex-wrap justify-end gap-2">
@@ -774,13 +1005,23 @@ export function TypingArena({
               <RotateCcw className="h-3.5 w-3.5" />
               Повторить
             </button>
+            {mode !== 'blind' && (
+              <button
+                type="button"
+                onClick={handlePracticeBlindSame}
+                className="flex items-center gap-1.5 rounded-xl border border-purple-500/40 bg-purple-500/15 px-4 py-2 text-xs font-semibold text-purple-200 transition hover:bg-purple-500/25"
+              >
+                <EyeOff className="h-3.5 w-3.5" />
+                Закрепить вслепую (Blind)
+              </button>
+            )}
             <button
               type="button"
               onClick={handleNextSnippet}
               className="flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-obsidian-950 transition hover:bg-emerald-400"
             >
-              <Shuffle className="h-3.5 w-3.5" />
-              Следующий сниппет
+              Следующий урок
+              <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>

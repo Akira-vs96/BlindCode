@@ -1,11 +1,12 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { pool } from '../db/pool.js';
+import { SUPPORTED_LANGUAGES } from '../config/tracks.js';
 
 export const leaderboardRouter = Router();
 
 const leaderboardQuerySchema = z.object({
-  language: z.enum(['all', 'js', 'php', 'sql', 'text']).default('all'),
+  language: z.enum(['all', ...SUPPORTED_LANGUAGES]).default('all'),
   mode: z.enum(['all', 'standard', 'blind', 'sudden_death']).default('all'),
   limit: z.coerce.number().int().min(1).max(50).default(25),
 });

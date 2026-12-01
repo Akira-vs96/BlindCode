@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Trophy, RefreshCw, Sparkles, Database, HardDrive } from 'lucide-react';
 import { api } from '../lib/api';
 import { getBestGuestRun } from '../lib/guestStorage';
+import { CATEGORIES, TRACKS, getTrackMeta } from '../lib/tracks';
 import type { GameMode, Language, LeaderboardEntry, TypingRun, User } from '../types';
 
 interface LeaderboardPanelProps {
@@ -9,14 +10,6 @@ interface LeaderboardPanelProps {
   guestRuns: TypingRun[];
   refreshKey: number;
 }
-
-const LANG_OPTIONS: Array<{ value: Language | 'all'; label: string }> = [
-  { value: 'all', label: 'Все языки' },
-  { value: 'js', label: 'JavaScript' },
-  { value: 'php', label: 'PHP' },
-  { value: 'sql', label: 'PostgreSQL' },
-  { value: 'text', label: 'Текст' },
-];
 
 const MODE_OPTIONS: Array<{ value: GameMode | 'all'; label: string }> = [
   { value: 'all', label: 'Все режимы' },
@@ -96,10 +89,15 @@ export function LeaderboardPanel({ user, guestRuns, refreshKey }: LeaderboardPan
             onChange={(e) => setLanguage(e.target.value as Language | 'all')}
             className="rounded-xl border border-slate-700/80 bg-obsidian-950 px-3 py-2 text-xs font-medium text-slate-200 outline-none focus:border-emerald-500"
           >
-            {LANG_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
+            <option value="all">Все языки и треки</option>
+            {CATEGORIES.map((cat) => (
+              <optgroup key={cat.id} label={cat.label}>
+                {TRACKS.filter((t) => t.category === cat.id).map((track) => (
+                  <option key={track.id} value={track.id}>
+                    {track.label}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
 
@@ -205,7 +203,9 @@ export function LeaderboardPanel({ user, guestRuns, refreshKey }: LeaderboardPan
                           )}
                         </span>
                       </td>
-                      <td className="px-4 py-3 uppercase text-slate-300">{entry.language}</td>
+                      <td className="px-4 py-3 font-sans text-xs font-medium text-slate-300">
+                        {getTrackMeta(entry.language).label}
+                      </td>
                       <td className="px-4 py-3 text-slate-400">{entry.mode}</td>
                       <td className="px-4 py-3 text-right text-sm font-bold text-emerald-400">
                         {Math.round(entry.wpm)}
