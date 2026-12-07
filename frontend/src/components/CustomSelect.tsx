@@ -124,8 +124,8 @@ export function CustomSelect({
         onClick={() => setOpen((prev) => !prev)}
         className={`group flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-left text-xs font-medium transition ${
           open
-            ? 'border-emerald-500/70 bg-white text-slate-900 ring-2 ring-emerald-500/20 dark:border-emerald-500/60 dark:bg-obsidian-950 dark:text-white'
-            : 'border-slate-200 bg-slate-50 text-slate-800 hover:border-emerald-500/50 hover:bg-white dark:border-slate-700/80 dark:bg-obsidian-950 dark:text-slate-200 dark:hover:border-slate-600'
+            ? 'border-emerald-500 bg-white text-slate-950 ring-2 ring-emerald-500/20 dark:border-emerald-500/60 dark:bg-[#0e131d] dark:text-white'
+            : 'border-slate-300 bg-white text-slate-900 shadow-sm hover:border-emerald-500/60 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-slate-200 dark:shadow-none dark:hover:border-white/[0.16]'
         }`}
       >
         <span className="flex min-w-0 items-center gap-2">
@@ -152,7 +152,7 @@ export function CustomSelect({
         <div
           role="listbox"
           aria-label={ariaLabel}
-          className={`absolute top-full z-40 mt-2 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-slate-200 bg-white/95 shadow-2xl shadow-slate-900/15 backdrop-blur-xl dark:border-slate-700/90 dark:bg-obsidian-900/95 dark:shadow-black/60 ${
+          className={`absolute top-full z-40 mt-2 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-xl shadow-slate-900/15 backdrop-blur-xl dark:border-white/[0.09] dark:bg-[#0e131d]/95 dark:shadow-black/60 ${
             align === 'right' ? 'right-0' : 'left-0'
           } ${menuWidthClass}`}
         >

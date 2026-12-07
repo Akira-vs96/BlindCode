@@ -3,27 +3,26 @@ import {
   AlertTriangle,
   ArrowRight,
   BookOpen,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Cloud,
   Code2,
   Database,
   Eye,
   EyeOff,
-  Flame,
-  Gauge,
   Globe,
   HardDrive,
-  Keyboard,
   Languages,
   Layout,
   RotateCcw,
   Shuffle,
   Skull,
-  Sliders,
+  SlidersHorizontal,
   Sparkles,
-  Target,
   Trophy,
   Volume2,
   VolumeX,
-  Zap,
 } from 'lucide-react';
 import {
   loadSoundPrefs,
@@ -36,16 +35,15 @@ import {
   markLessonCompleted,
 } from '../lib/progressStorage';
 import {
-  CATEGORIES,
   DIFFICULTY_META,
   LENGTH_META,
   TRACKS,
   getTrackMeta,
   inferLengthTier,
 } from '../lib/tracks';
-import { CustomSelect, type SelectGroup, type SelectOption } from './CustomSelect';
 import { SoundSettingsModal } from './SoundSettingsModal';
 import { SyllabusModal } from './SyllabusModal';
+import { TrackPickerModal } from './TrackPickerModal';
 import { WpmChart } from './WpmChart';
 import type {
   Category,
@@ -74,6 +72,7 @@ interface TypingArenaProps {
     accuracy: number;
   }) => Promise<RunSaveOutcome | void> | RunSaveOutcome | void;
   onOpenAuth: () => void;
+  externalModalOpen?: boolean;
 }
 
 type RunStatus = 'idle' | 'running' | 'completed' | 'failed';
@@ -85,19 +84,19 @@ interface CharEntry {
   autoIndented?: boolean;
 }
 
-const DIFFICULTY_OPTIONS: SelectOption[] = [
-  { value: 'all', label: 'Все уровни' },
-  { value: 'easy', label: 'Easy · База', badge: 'Easy', badgeClass: DIFFICULTY_META.easy.badgeClass },
-  { value: 'medium', label: 'Medium · Практика', badge: 'Medium', badgeClass: DIFFICULTY_META.medium.badgeClass },
-  { value: 'hard', label: 'Hard · API / Запросы', badge: 'Hard', badgeClass: DIFFICULTY_META.hard.badgeClass },
-  { value: 'expert', label: 'Expert · Интеграции', badge: 'Expert', badgeClass: DIFFICULTY_META.expert.badgeClass },
+const DIFFICULTY_PILLS: Array<{ value: Difficulty | 'all'; label: string }> = [
+  { value: 'all', label: 'Все' },
+  { value: 'easy', label: 'Easy' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'hard', label: 'Hard' },
+  { value: 'expert', label: 'Expert' },
 ];
 
-const LENGTH_OPTIONS: SelectOption[] = [
-  { value: 'all', label: 'Любая длина' },
-  { value: 'short', label: 'Короткие', sublabel: 'Быстрый спринт (до 210 симв.)', badge: 'Sprint', badgeClass: LENGTH_META.short.badgeClass },
-  { value: 'medium', label: 'Средние', sublabel: 'Стандарт (211–430 симв.)', badge: 'Std', badgeClass: LENGTH_META.medium.badgeClass },
-  { value: 'long', label: 'Длинные', sublabel: 'Марафон (431+ симв.)', badge: 'Long', badgeClass: LENGTH_META.long.badgeClass },
+const LENGTH_PILLS: Array<{ value: LengthTier | 'all'; label: string }> = [
+  { value: 'all', label: 'Любая' },
+  { value: 'short', label: 'Короткие' },
+  { value: 'medium', label: 'Средние' },
+  { value: 'long', label: 'Длинные' },
 ];
 
 const MODES: Array<{ value: GameMode; label: string; desc: string }> = [
@@ -115,10 +114,10 @@ function isCyrillicLetter(ch: string): boolean {
 }
 
 function CategoryIcon({ category }: { category: Category }) {
-  if (category === 'code') return <Code2 className="h-3.5 w-3.5" />;
-  if (category === 'ui') return <Layout className="h-3.5 w-3.5" />;
-  if (category === 'db') return <Database className="h-3.5 w-3.5" />;
-  return <Globe className="h-3.5 w-3.5" />;
+  if (category === 'code') return <Code2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />;
+  if (category === 'ui') return <Layout className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />;
+  if (category === 'db') return <Database className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />;
+  return <Globe className="h-3.5 w-3.5 text-purple-600 dark:text-purple-400" />;
 }
 
 export function TypingArena({
@@ -126,6 +125,7 @@ export function TypingArena({
   user,
   onRunComplete,
   onOpenAuth,
+  externalModalOpen = false,
 }: TypingArenaProps) {
   const [category, setCategory] = useState<Category>('code');
   const [language, setLanguage] = useState<Language>('python');
@@ -135,6 +135,8 @@ export function TypingArena({
   const [soundPrefs, setSoundPrefs] = useState<SoundPrefs>(() => loadSoundPrefs());
   const [soundModalOpen, setSoundModalOpen] = useState(false);
   const [syllabusOpen, setSyllabusOpen] = useState(false);
+  const [trackPickerOpen, setTrackPickerOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [completedSlugList, setCompletedSlugList] = useState<string[]>(() =>
     loadCompletedLessons(),
   );
@@ -164,23 +166,13 @@ export function TypingArena({
   const liveStatsRef = useRef({ charsCorrect: 0, startTime: null as number | null });
   liveStatsRef.current = { charsCorrect, startTime };
 
+  const anyModalOpen = externalModalOpen || soundModalOpen || syllabusOpen || trackPickerOpen;
+  const hasActiveFilters = difficulty !== 'all' || lengthFilter !== 'all';
+
   const updateSoundPrefs = (next: SoundPrefs) => {
     setSoundPrefs(next);
     saveSoundPrefs(next);
   };
-
-  const categoryTracks = useMemo(
-    () => TRACKS.filter((t) => t.category === category),
-    [category]
-  );
-
-  const snippetCountByLang = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const s of snippets) {
-      counts.set(s.language, (counts.get(s.language) ?? 0) + 1);
-    }
-    return counts;
-  }, [snippets]);
 
   const filteredSnippets = useMemo(() => {
     const byLang = snippets
@@ -229,29 +221,6 @@ export function TypingArena({
     [allTrackSnippets, completedSlugs],
   );
 
-  const lessonGroups: SelectGroup[] = useMemo(() => {
-    const groupsMap = new Map<string, SelectOption[]>();
-    filteredSnippets.forEach((snip, idx) => {
-      const tier = inferLengthTier(snip.content, snip.lengthTier);
-      const modLabel = snip.moduleName?.trim() || 'Основные уроки';
-      const donePrefix = completedSlugs.has(snip.slug) ? '✓ ' : '';
-      const option: SelectOption = {
-        value: String(idx),
-        label: `${donePrefix}Шаг ${snip.stepOrder ?? idx + 1}: ${snip.title}`,
-        sublabel: snip.topic || DIFFICULTY_META[snip.difficulty].label,
-        badge: `${LENGTH_META[tier].short} · ${snip.content.length}`,
-        badgeClass: LENGTH_META[tier].badgeClass,
-      };
-      const existing = groupsMap.get(modLabel) ?? [];
-      existing.push(option);
-      groupsMap.set(modLabel, existing);
-    });
-    return Array.from(groupsMap.entries()).map(([label, options]) => ({
-      label,
-      options,
-    }));
-  }, [filteredSnippets, completedSlugs]);
-
   const resetRun = useCallback(
     (refocus = true) => {
       setStatus('idle');
@@ -272,12 +241,18 @@ export function TypingArena({
         requestAnimationFrame(() => textareaRef.current?.focus());
       }
     },
-    [target.length]
+    [target.length],
   );
 
   useEffect(() => {
     resetRun(false);
   }, [currentSnippet?.id, mode, resetRun]);
+
+  useEffect(() => {
+    if (!anyModalOpen) {
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    }
+  }, [anyModalOpen, currentSnippet?.id]);
 
   useEffect(() => {
     if (status === 'running' && caretRef.current) {
@@ -329,7 +304,7 @@ export function TypingArena({
       const wpm = Number(((finalCorrect / 5) / minutes).toFixed(2));
       const rawWpm = Number((((finalCorrect + finalIncorrect) / 5) / minutes).toFixed(2));
       const accuracy = Number(
-        ((finalCorrect / Math.max(1, finalCorrect + finalIncorrect)) * 100).toFixed(2)
+        ((finalCorrect / Math.max(1, finalCorrect + finalIncorrect)) * 100).toFixed(2),
       );
 
       setEndTime(finishedAt);
@@ -359,29 +334,39 @@ export function TypingArena({
         setSaving(false);
       }
     },
-    [currentSnippet, mode, onRunComplete, soundPrefs]
+    [currentSnippet, mode, onRunComplete, soundPrefs],
   );
 
-  function handleSelectCategory(nextCat: Category) {
-    setCategory(nextCat);
-    const firstTrack = TRACKS.find((t) => t.category === nextCat);
-    if (firstTrack) {
-      setLanguage(firstTrack.id);
-    }
+  const handleSelectTrack = useCallback((nextCategory: Category, nextLanguage: Language) => {
+    setCategory(nextCategory);
+    setLanguage(nextLanguage);
     setDifficulty('all');
     setLengthFilter('all');
     setSnippetIdx(0);
-  }
+    // Keep category valid if user switches via modal
+    if (!TRACKS.some((t) => t.id === nextLanguage && t.category === nextCategory)) {
+      const meta = getTrackMeta(nextLanguage);
+      setCategory(meta.category);
+    }
+  }, []);
 
-  function handleNextSnippet() {
+  const handlePrevSnippet = useCallback(() => {
+    if (filteredSnippets.length <= 1) {
+      resetRun(true);
+      return;
+    }
+    setSnippetIdx((prev) => (prev - 1 + filteredSnippets.length) % filteredSnippets.length);
+  }, [filteredSnippets.length, resetRun]);
+
+  const handleNextSnippet = useCallback(() => {
     if (filteredSnippets.length <= 1) {
       resetRun(true);
       return;
     }
     setSnippetIdx((prev) => (prev + 1) % filteredSnippets.length);
-  }
+  }, [filteredSnippets.length, resetRun]);
 
-  function handleRandomSnippet() {
+  const handleRandomSnippet = useCallback(() => {
     if (filteredSnippets.length <= 1) {
       resetRun(true);
       return;
@@ -391,169 +376,249 @@ export function TypingArena({
       next = (safeIdx + 1) % filteredSnippets.length;
     }
     setSnippetIdx(next);
-  }
+  }, [filteredSnippets.length, safeIdx, resetRun]);
 
   function handlePracticeBlindSame() {
     setMode('blind');
     resetRun(true);
   }
 
-  function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      resetRun(true);
-      return;
-    }
-
-    if (status === 'completed' || status === 'failed' || !target) {
-      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-        e.preventDefault();
-        handleNextSnippet();
+  const processTypingKey = useCallback(
+    (
+      key: string,
+      opts: { ctrlKey: boolean; metaKey: boolean; altKey: boolean },
+      preventDefault: () => void,
+    ) => {
+      if (key === 'Escape') {
+        preventDefault();
+        resetRun(true);
+        return;
       }
-      return;
-    }
 
-    if (e.ctrlKey || e.metaKey || e.altKey) {
-      return;
-    }
+      if (status === 'completed' || status === 'failed' || !target) {
+        if (key === 'Enter' && (opts.ctrlKey || opts.metaKey)) {
+          preventDefault();
+          handleNextSnippet();
+        }
+        return;
+      }
 
-    if (e.key === 'Backspace') {
-      e.preventDefault();
-      if (status !== 'running' || cursor <= 0) return;
+      if (opts.ctrlKey || opts.metaKey || opts.altKey) {
+        return;
+      }
 
-      const nextEntries = [...entries];
-      let nextCursor = cursor - 1;
-      while (nextCursor > 0 && nextEntries[nextCursor]?.autoIndented) {
+      if (key === 'Backspace') {
+        preventDefault();
+        if (status !== 'running' || cursor <= 0) return;
+
+        const nextEntries = [...entries];
+        let nextCursor = cursor - 1;
+        while (nextCursor > 0 && nextEntries[nextCursor]?.autoIndented) {
+          nextEntries[nextCursor] = null;
+          nextCursor--;
+        }
         nextEntries[nextCursor] = null;
-        nextCursor--;
+        setEntries(nextEntries);
+        setCursor(nextCursor);
+        return;
       }
-      nextEntries[nextCursor] = null;
-      setEntries(nextEntries);
-      setCursor(nextCursor);
-      return;
-    }
 
-    if (e.key === 'Tab') {
-      e.preventDefault();
-      if (target[cursor] !== ' ') return;
+      if (key === 'Tab') {
+        preventDefault();
+        if (target[cursor] !== ' ') return;
 
-      const now = startTime ?? Date.now();
+        const now = startTime ?? Date.now();
+        if (!startTime) {
+          setStartTime(now);
+          setNowTick(now);
+          setStatus('running');
+        }
+
+        const nextEntries = [...entries];
+        let nextCursor = cursor;
+        let addedCorrect = 0;
+        for (let i = 0; i < 4 && nextCursor < target.length && target[nextCursor] === ' '; i++) {
+          nextEntries[nextCursor] = { expected: ' ', typed: ' ', correct: true };
+          nextCursor++;
+          addedCorrect++;
+        }
+
+        const nextCorrect = charsCorrect + addedCorrect;
+        const nextStreak = streak + addedCorrect;
+        setEntries(nextEntries);
+        setCursor(nextCursor);
+        setCharsCorrect(nextCorrect);
+        setStreak(nextStreak);
+        setMaxStreak((prev) => Math.max(prev, nextStreak));
+        setLayoutWarning(null);
+        playKeySound('hit', soundPrefs);
+
+        if (nextCursor >= target.length) {
+          void finishRun(nextCorrect, charsIncorrect, now);
+        }
+        return;
+      }
+
+      const inputChar = key === 'Enter' ? '\n' : key.length === 1 ? key : null;
+      if (inputChar === null) {
+        return;
+      }
+
+      preventDefault();
+      if (cursor >= target.length) return;
+
+      const expectedChar = target[cursor];
+
+      const wrongToCyrillic = isLatinLetter(expectedChar) && isCyrillicLetter(inputChar);
+      const wrongToLatin = isCyrillicLetter(expectedChar) && isLatinLetter(inputChar);
+      if (wrongToCyrillic || wrongToLatin) {
+        const msg = wrongToCyrillic
+          ? 'Переключите раскладку клавиатуры на EN (латиница)!'
+          : 'Переключите раскладку клавиатуры на RU / KZ!';
+        setLayoutWarning(msg);
+        playKeySound('miss', soundPrefs);
+        if (cursor === 0) {
+          return;
+        }
+      } else {
+        setLayoutWarning(null);
+      }
+
+      const activeStart = startTime ?? Date.now();
       if (!startTime) {
-        setStartTime(now);
-        setNowTick(now);
+        setStartTime(activeStart);
+        setNowTick(activeStart);
         setStatus('running');
       }
 
+      const isMatch = inputChar === expectedChar;
       const nextEntries = [...entries];
-      let nextCursor = cursor;
-      let addedCorrect = 0;
-      for (let i = 0; i < 4 && nextCursor < target.length && target[nextCursor] === ' '; i++) {
-        nextEntries[nextCursor] = { expected: ' ', typed: ' ', correct: true };
-        nextCursor++;
-        addedCorrect++;
-      }
+      nextEntries[cursor] = {
+        expected: expectedChar,
+        typed: inputChar,
+        correct: isMatch,
+      };
 
-      const nextCorrect = charsCorrect + addedCorrect;
-      const nextStreak = streak + addedCorrect;
-      setEntries(nextEntries);
-      setCursor(nextCursor);
-      setCharsCorrect(nextCorrect);
-      setStreak(nextStreak);
-      setMaxStreak((prev) => Math.max(prev, nextStreak));
-      setLayoutWarning(null);
-      playKeySound('hit', soundPrefs);
+      if (isMatch) {
+        let nextCursor = cursor + 1;
+        if (inputChar === '\n') {
+          while (nextCursor < target.length && target[nextCursor] === ' ') {
+            nextEntries[nextCursor] = {
+              expected: ' ',
+              typed: ' ',
+              correct: true,
+              autoIndented: true,
+            };
+            nextCursor++;
+          }
+        }
 
-      if (nextCursor >= target.length) {
-        void finishRun(nextCorrect, charsIncorrect, now);
-      }
-      return;
-    }
+        const nextCorrect = charsCorrect + 1;
+        const nextStreak = streak + 1;
+        setEntries(nextEntries);
+        setCursor(nextCursor);
+        setCharsCorrect(nextCorrect);
+        setStreak(nextStreak);
+        setMaxStreak((prev) => Math.max(prev, nextStreak));
+        playKeySound('hit', soundPrefs);
 
-    const inputChar = e.key === 'Enter' ? '\n' : e.key.length === 1 ? e.key : null;
-    if (inputChar === null) {
-      return;
-    }
+        if (nextCursor >= target.length) {
+          void finishRun(nextCorrect, charsIncorrect, activeStart);
+        }
+      } else {
+        const nextIncorrect = charsIncorrect + 1;
+        setEntries(nextEntries);
+        setCharsIncorrect(nextIncorrect);
+        setStreak(0);
+        playKeySound('miss', soundPrefs);
 
-    e.preventDefault();
-    if (cursor >= target.length) return;
+        if (mode === 'sudden_death') {
+          setEndTime(Date.now());
+          setStatus('failed');
+          return;
+        }
 
-    const expectedChar = target[cursor];
-
-    const wrongToCyrillic = isLatinLetter(expectedChar) && isCyrillicLetter(inputChar);
-    const wrongToLatin = isCyrillicLetter(expectedChar) && isLatinLetter(inputChar);
-    if (wrongToCyrillic || wrongToLatin) {
-      const msg = wrongToCyrillic
-        ? 'Переключите раскладку клавиатуры на EN (латиница)!'
-        : 'Переключите раскладку клавиатуры на RU / KZ!';
-      setLayoutWarning(msg);
-      playKeySound('miss', soundPrefs);
-      if (cursor === 0) {
-        return;
-      }
-    } else {
-      setLayoutWarning(null);
-    }
-
-    const activeStart = startTime ?? Date.now();
-    if (!startTime) {
-      setStartTime(activeStart);
-      setNowTick(activeStart);
-      setStatus('running');
-    }
-
-    const isMatch = inputChar === expectedChar;
-    const nextEntries = [...entries];
-    nextEntries[cursor] = {
-      expected: expectedChar,
-      typed: inputChar,
-      correct: isMatch,
-    };
-
-    if (isMatch) {
-      let nextCursor = cursor + 1;
-      if (inputChar === '\n') {
-        while (nextCursor < target.length && target[nextCursor] === ' ') {
-          nextEntries[nextCursor] = {
-            expected: ' ',
-            typed: ' ',
-            correct: true,
-            autoIndented: true,
-          };
-          nextCursor++;
+        const nextCursor = cursor + 1;
+        setCursor(nextCursor);
+        if (nextCursor >= target.length) {
+          void finishRun(charsCorrect, nextIncorrect, activeStart);
         }
       }
+    },
+    [
+      charsCorrect,
+      charsIncorrect,
+      cursor,
+      entries,
+      finishRun,
+      handleNextSnippet,
+      mode,
+      resetRun,
+      soundPrefs,
+      startTime,
+      status,
+      streak,
+      target,
+    ],
+  );
 
-      const nextCorrect = charsCorrect + 1;
-      const nextStreak = streak + 1;
-      setEntries(nextEntries);
-      setCursor(nextCursor);
-      setCharsCorrect(nextCorrect);
-      setStreak(nextStreak);
-      setMaxStreak((prev) => Math.max(prev, nextStreak));
-      playKeySound('hit', soundPrefs);
+  // Zero-friction global keydown capture when editor isn't focused and no modal is open
+  useEffect(() => {
+    function handleWindowKeyDown(e: KeyboardEvent) {
+      if (anyModalOpen) return;
+      if (document.activeElement === textareaRef.current) return;
 
-      if (nextCursor >= target.length) {
-        void finishRun(nextCorrect, charsIncorrect, activeStart);
-      }
-    } else {
-      const nextIncorrect = charsIncorrect + 1;
-      setEntries(nextEntries);
-      setCharsIncorrect(nextIncorrect);
-      setStreak(0);
-      playKeySound('miss', soundPrefs);
-
-      if (mode === 'sudden_death') {
-        setEndTime(Date.now());
-        setStatus('failed');
+      const targetEl = e.target as HTMLElement | null;
+      if (
+        targetEl &&
+        (targetEl.tagName === 'INPUT' ||
+          targetEl.tagName === 'TEXTAREA' ||
+          targetEl.tagName === 'SELECT' ||
+          targetEl.isContentEditable)
+      ) {
         return;
       }
 
-      const nextCursor = cursor + 1;
-      setCursor(nextCursor);
-      if (nextCursor >= target.length) {
-        void finishRun(charsCorrect, nextIncorrect, activeStart);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        resetRun(true);
+        return;
       }
+
+      if (
+        document.activeElement?.tagName === 'BUTTON' &&
+        (e.key === ' ' || e.key === 'Enter')
+      ) {
+        return;
+      }
+
+      const isCtrlEnter = e.key === 'Enter' && (e.ctrlKey || e.metaKey);
+      const isTypingKey =
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        (e.key.length === 1 || e.key === 'Enter' || e.key === 'Tab' || e.key === 'Backspace');
+
+      if (!isTypingKey && !isCtrlEnter) return;
+
+      textareaRef.current?.focus();
+      processTypingKey(
+        e.key,
+        { ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey },
+        () => e.preventDefault(),
+      );
     }
+
+    window.addEventListener('keydown', handleWindowKeyDown);
+    return () => window.removeEventListener('keydown', handleWindowKeyDown);
+  }, [anyModalOpen, processTypingKey, resetRun]);
+
+  function handleTextareaKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    processTypingKey(
+      e.key,
+      { ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey },
+      () => e.preventDefault(),
+    );
   }
 
   const lines = useMemo(() => {
@@ -577,443 +642,470 @@ export function TypingArena({
   }, [target]);
 
   const isBlindMasked = mode === 'blind' && status !== 'completed';
+  const isZenDimmed = status === 'running';
 
   return (
     <div className="space-y-4">
-      {/* Category & Mode Toolbar */}
-      <div className="relative z-20 space-y-3 rounded-2xl border border-slate-200 bg-white/85 p-3.5 shadow-sm backdrop-blur-md dark:border-slate-800/80 dark:bg-obsidian-900/75">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          {/* Categories */}
-          <div className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1 dark:bg-obsidian-950">
-            {CATEGORIES.map((cat) => (
-              <button
-                key={cat.id}
-                type="button"
-                title={cat.description}
-                onClick={() => handleSelectCategory(cat.id)}
-                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                  category === cat.id
-                    ? 'bg-white text-emerald-700 shadow-sm ring-1 ring-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-300 dark:ring-emerald-500/40'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-                }`}
-              >
-                <CategoryIcon category={cat.id} />
-                {cat.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Modes & Action Buttons */}
+      {/* Zone A: Single Sleek Control Bar */}
+      <div
+        className={`space-y-2.5 transition-opacity duration-300 ${
+          isZenDimmed ? 'opacity-35 hover:opacity-100 focus-within:opacity-100' : 'opacity-100'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-300 bg-white px-2.5 py-2 shadow-sm backdrop-blur-md dark:border-white/[0.08] dark:bg-[#0e131d]/90">
+          {/* Left: Track Trigger + Mode Switcher */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center rounded-xl bg-slate-100 p-1 dark:bg-obsidian-950">
-              {MODES.map((item) => (
-                <button
-                  key={item.value}
-                  type="button"
-                  title={item.desc}
-                  onClick={() => setMode(item.value)}
-                  className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
-                    mode === item.value
-                      ? item.value === 'sudden_death'
-                        ? 'bg-rose-500/15 text-rose-700 ring-1 ring-rose-500/40 dark:bg-rose-500/20 dark:text-rose-300'
-                        : item.value === 'blind'
-                          ? 'bg-purple-500/15 text-purple-700 ring-1 ring-purple-500/40 dark:bg-purple-500/20 dark:text-purple-300'
-                          : 'bg-white text-emerald-700 shadow-sm ring-1 ring-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-300 dark:ring-emerald-500/40'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-                  }`}
-                >
-                  {item.value === 'blind' && <EyeOff className="h-3.5 w-3.5" />}
-                  {item.value === 'sudden_death' && <Skull className="h-3.5 w-3.5" />}
-                  {item.value === 'standard' && <Eye className="h-3.5 w-3.5" />}
-                  {item.label}
-                </button>
-              ))}
-            </div>
-
             <button
               type="button"
-              onClick={() => setShowGuide((v) => !v)}
-              className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-medium transition ${
-                showGuide
-                  ? 'border-sky-500/40 bg-sky-500/15 text-sky-700 dark:text-sky-300'
-                  : 'border-slate-200 bg-slate-50 text-slate-600 hover:text-slate-900 dark:border-slate-700/80 dark:bg-obsidian-950 dark:text-slate-400 dark:hover:text-white'
-              }`}
-              title="Показать / скрыть разбор кода"
+              onClick={() => setTrackPickerOpen(true)}
+              className="flex items-center gap-2 rounded-xl border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-900 transition hover:border-emerald-600/60 hover:bg-white dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-slate-100 dark:hover:border-emerald-500/40 dark:hover:bg-white/[0.07]"
+              title="Выбрать язык или направление"
             >
-              <BookOpen className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Разбор</span>
+              <CategoryIcon category={category} />
+              <span>{trackMeta.label}</span>
+              <ChevronDown className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
             </button>
 
+            <div className="hidden h-5 w-px bg-slate-300 dark:bg-white/[0.08] sm:block" />
+
+            <div className="flex items-center rounded-xl bg-slate-200/80 p-0.5 ring-1 ring-slate-300/70 dark:bg-white/[0.04] dark:ring-0">
+              {MODES.map((item) => {
+                const active = mode === item.value;
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    title={item.desc}
+                    onClick={() => setMode(item.value)}
+                    className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                      active
+                        ? item.value === 'sudden_death'
+                          ? 'bg-white text-rose-700 shadow-sm ring-1 ring-slate-300/80 dark:bg-rose-500/20 dark:text-rose-300 dark:ring-0'
+                          : item.value === 'blind'
+                            ? 'bg-white text-purple-700 shadow-sm ring-1 ring-slate-300/80 dark:bg-purple-500/20 dark:text-purple-300 dark:ring-0'
+                            : 'bg-white text-emerald-700 shadow-sm ring-1 ring-slate-300/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-0'
+                        : 'text-slate-700 hover:text-slate-950 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {item.value === 'blind' && <EyeOff className="h-3.5 w-3.5" />}
+                    {item.value === 'sudden_death' && <Skull className="h-3.5 w-3.5" />}
+                    {item.value === 'standard' && <Eye className="h-3.5 w-3.5" />}
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Right: Filters, Course Map, Sound */}
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => updateSoundPrefs({ ...soundPrefs, enabled: !soundPrefs.enabled })}
-              className="rounded-xl border border-slate-200 bg-slate-50 p-2 text-slate-600 transition hover:border-slate-300 hover:text-slate-900 dark:border-slate-700/80 dark:bg-obsidian-950 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:text-white"
-              title={soundPrefs.enabled ? 'Выключить звук клавиш' : 'Включить звук клавиш'}
-              aria-label="Переключить звук"
+              onClick={() => setFiltersOpen((v) => !v)}
+              className={`relative flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium transition ${
+                filtersOpen || hasActiveFilters
+                  ? 'bg-emerald-500/15 text-emerald-800 ring-1 ring-emerald-600/30 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-0'
+                  : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-slate-200'
+              }`}
+              title="Фильтр по сложности и длине"
             >
-              {soundPrefs.enabled ? (
-                <Volume2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-              ) : (
-                <VolumeX className="h-4 w-4" />
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Фильтры</span>
+              {hasActiveFilters && (
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
               )}
             </button>
 
             <button
               type="button"
-              onClick={() => setSoundModalOpen(true)}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700 transition hover:border-slate-300 hover:text-slate-950 dark:border-slate-700/80 dark:bg-obsidian-950 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:text-white"
-              title="Выбрать звуки нажатий и ошибок"
-            >
-              <Sliders className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span className="hidden sm:inline">Звуки</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => resetRun(true)}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-900 dark:border-slate-700/80 dark:bg-obsidian-950 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:text-white"
-              title="Сбросить (Esc)"
-              aria-label="Сбросить"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={handleRandomSnippet}
-              className="rounded-xl border border-slate-200 bg-slate-50 p-2 text-slate-600 transition hover:border-slate-300 hover:text-slate-900 dark:border-slate-700/80 dark:bg-obsidian-950 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:text-white"
-              title="Случайный урок"
-              aria-label="Случайный урок"
-            >
-              <Shuffle className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Language Pills + Custom Dropdowns (Difficulty, Length, Searchable Lesson Picker) */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-200 pt-3 dark:border-slate-800/70">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {categoryTracks.map((track) => {
-              const count = snippetCountByLang.get(track.id) ?? 0;
-              const active = language === track.id;
-              return (
-                <button
-                  key={track.id}
-                  type="button"
-                  title={track.hint}
-                  onClick={() => {
-                    setLanguage(track.id);
-                    setSnippetIdx(0);
-                  }}
-                  className={`flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-                    active
-                      ? 'bg-emerald-500 text-white shadow-sm shadow-emerald-500/30 dark:text-obsidian-950'
-                      : 'border border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:text-slate-950 dark:border-slate-800 dark:bg-obsidian-950/90 dark:text-slate-300 dark:hover:border-slate-700 dark:hover:text-white'
-                  }`}
-                >
-                  <span>{track.label}</span>
-                  {count > 0 && (
-                    <span
-                      className={`rounded px-1 py-0.2 font-mono text-[10px] ${
-                        active
-                          ? 'bg-white/25 text-white dark:bg-obsidian-950/20 dark:text-obsidian-950'
-                          : 'bg-slate-200/80 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
-                      }`}
-                    >
-                      {count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <CustomSelect
-              value={difficulty}
-              onChange={(val) => {
-                setDifficulty(val as Difficulty | 'all');
-                setSnippetIdx(0);
-              }}
-              options={DIFFICULTY_OPTIONS}
-              ariaLabel="Уровень сложности"
-              className="w-36"
-              menuWidthClass="w-56"
-            />
-
-            <CustomSelect
-              value={lengthFilter}
-              onChange={(val) => {
-                setLengthFilter(val as LengthTier | 'all');
-                setSnippetIdx(0);
-              }}
-              options={LENGTH_OPTIONS}
-              ariaLabel="Длина текста"
-              className="w-36"
-              menuWidthClass="w-60"
-            />
-
-            <CustomSelect
-              value={String(safeIdx)}
-              onChange={(val) => setSnippetIdx(Number(val))}
-              groups={lessonGroups}
-              searchable
-              searchPlaceholder="Найти урок (GIL, FastAPI, JOIN, Redis...)"
-              ariaLabel="Выбор урока"
-              className="w-56 sm:w-64"
-              menuWidthClass="w-80 sm:w-96"
-              align="right"
-            />
-
-            <button
-              type="button"
               onClick={() => setSyllabusOpen(true)}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-emerald-400 hover:bg-emerald-50/70 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-emerald-500/60 dark:hover:bg-slate-800"
-              title="Открыть полную карту курса и все модули"
+              className="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 hover:text-slate-950 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-slate-200"
+              title="Открыть карту уроков"
             >
               <BookOpen className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span>Карта курса</span>
-              <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700 dark:text-emerald-300">
+              <span className="hidden sm:inline">Курс</span>
+              <span className="rounded-md bg-slate-200 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-slate-800 dark:bg-white/[0.06] dark:text-slate-300">
                 {trackCompletedCount}/{allTrackSnippets.length}
               </span>
             </button>
 
             <button
               type="button"
-              onClick={handleNextSnippet}
-              className="flex items-center gap-1 rounded-xl bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-500/30 transition hover:bg-emerald-500/25 dark:text-emerald-300"
+              onClick={() => setSoundModalOpen(true)}
+              className="flex h-8 w-8 items-center justify-center rounded-xl text-slate-700 transition hover:bg-slate-100 hover:text-slate-950 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-slate-200"
+              title="Настройки звука клавиш"
+              aria-label="Настройки звука"
             >
-              Следующий
-              <ArrowRight className="h-3.5 w-3.5" />
+              {soundPrefs.enabled ? (
+                <Volume2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <VolumeX className="h-4 w-4 text-slate-500 dark:text-slate-500" />
+              )}
             </button>
           </div>
         </div>
-      </div>
 
-      {/* Live Telemetry HUD */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-2xl border border-slate-200 bg-white/85 p-3.5 shadow-sm dark:border-slate-800/80 dark:bg-obsidian-900/60">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span className="flex items-center gap-1.5">
-              <Gauge className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-              WPM
-            </span>
-            <span className="font-mono text-[10px] text-slate-400 dark:text-slate-500">
-              RAW {Math.round(liveMetrics.rawWpm)}
-            </span>
-          </div>
-          <div className="mt-1 font-mono text-2xl font-bold text-emerald-600 dark:text-emerald-400">
-            {Math.round(liveMetrics.wpm)}
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white/85 p-3.5 shadow-sm dark:border-slate-800/80 dark:bg-obsidian-900/60">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span className="flex items-center gap-1.5">
-              <Target className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
-              Точность
-            </span>
-            <span className="font-mono text-[10px] text-rose-600 dark:text-rose-400">
-              {charsIncorrect > 0 ? `${charsIncorrect} ош.` : 'чисто'}
-            </span>
-          </div>
-          <div className="mt-1 font-mono text-2xl font-bold text-slate-900 dark:text-white">
-            {liveMetrics.accuracy.toFixed(1)}%
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white/85 p-3.5 shadow-sm dark:border-slate-800/80 dark:bg-obsidian-900/60">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span className="flex items-center gap-1.5">
-              <Flame className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
-              Серия
-            </span>
-            <span className="font-mono text-[10px] text-slate-400 dark:text-slate-500">
-              MAX x{maxStreak}
-            </span>
-          </div>
-          <div className="mt-1 font-mono text-2xl font-bold text-amber-600 dark:text-amber-300">
-            x{streak}
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white/85 p-3.5 shadow-sm dark:border-slate-800/80 dark:bg-obsidian-900/60">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span className="flex items-center gap-1.5">
-              <Zap className="h-3.5 w-3.5 text-purple-600 dark:text-purple-400" />
-              Прогресс
-            </span>
-            <span className="font-mono text-[10px] text-slate-400 dark:text-slate-500">
-              {(elapsedMs / 1000).toFixed(1)}s
-            </span>
-          </div>
-          <div className="mt-1 flex items-center gap-2.5">
-            <span className="font-mono text-2xl font-bold text-slate-900 dark:text-white">
-              {liveMetrics.progress}%
-            </span>
-            <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-obsidian-950">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-sky-400 transition-all duration-150"
-                style={{ width: `${liveMetrics.progress}%` }}
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Wrong Keyboard Layout Alert */}
-      {layoutWarning && (
-        <div className="flex items-center gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs font-medium text-amber-900 dark:text-amber-200">
-          <Languages className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-          <span>{layoutWarning}</span>
-        </div>
-      )}
-
-      {/* Interactive Code / Text Editor Surface */}
-      <div
-        onClick={() => textareaRef.current?.focus()}
-        className={`code-grid-bg relative cursor-text overflow-hidden rounded-2xl border bg-white shadow-xl transition dark:bg-obsidian-900/85 dark:shadow-2xl ${
-          status === 'failed'
-            ? 'border-rose-500/60 shadow-rose-500/10 dark:shadow-rose-950/30'
-            : focused
-              ? 'border-emerald-500/60 shadow-emerald-500/10 dark:border-emerald-500/50 dark:shadow-emerald-950/20'
-              : 'border-slate-200 dark:border-slate-800'
-        }`}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/95 px-4 py-2.5 dark:border-slate-800/80 dark:bg-obsidian-950/80">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-rose-500/80" />
-              <span className="h-2.5 w-2.5 rounded-full bg-amber-500/80" />
-              <span className="h-2.5 w-2.5 rounded-full bg-emerald-500/80" />
-            </div>
-            <span className="font-mono text-xs font-semibold text-slate-900 dark:text-white">
-              {currentSnippet?.title ?? 'Snippet'}
-            </span>
-            <span className="rounded-md bg-slate-200/80 px-2 py-0.5 font-mono text-[10px] text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-              {trackMeta.label}
-            </span>
-            <span
-              className={`rounded-md px-2 py-0.5 font-mono text-[10px] ring-1 ${diffMeta.badgeClass}`}
-            >
-              {diffMeta.label}
-            </span>
-            <span
-              className={`rounded-md px-2 py-0.5 font-mono text-[10px] ring-1 ${lengthMeta.badgeClass}`}
-            >
-              {lengthMeta.short} · {target.length} симв.
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2 font-mono text-[11px] text-slate-500">
-            {mode === 'blind' && (
-              <span className="rounded-md bg-purple-500/15 px-2 py-0.5 text-purple-700 dark:text-purple-300">
-                BLIND MASK ON
-              </span>
-            )}
-            {mode === 'sudden_death' && (
-              <span className="rounded-md bg-rose-500/15 px-2 py-0.5 text-rose-700 dark:text-rose-300">
-                NO MISTAKES
-              </span>
-            )}
-            <span className="hidden md:inline">Tab — отступ · Esc — сброс</span>
-          </div>
-        </div>
-
-        <textarea
-          ref={textareaRef}
-          value=""
-          onChange={() => {}}
-          onKeyDown={handleKeyDown}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          spellCheck={false}
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="off"
-          aria-label="Поле ввода тренажёра слепой печати"
-          className="sr-only"
-        />
-
-        <div className="relative max-h-[460px] overflow-y-auto p-5 font-mono text-[15px] leading-7 sm:p-7 sm:text-base sm:leading-8">
-          {!focused && status !== 'completed' && status !== 'failed' && (
-            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-slate-100/70 backdrop-blur-[2px] dark:bg-obsidian-950/55">
-              <div className="flex items-center gap-2.5 rounded-xl border border-emerald-500/40 bg-white/95 px-4 py-2.5 text-sm font-medium text-emerald-700 shadow-lg dark:bg-obsidian-900/95 dark:text-emerald-300">
-                <Keyboard className="h-4 w-4" />
-                Кликните сюда и начните печатать ({trackMeta.script === 'latin' ? 'EN' : 'RU / KZ'})
-              </div>
-            </div>
-          )}
-
-          <div className="overflow-x-auto select-none">
-            {lines.map((line, lineIdx) => (
-              <div key={lineIdx} className="flex">
-                <span className="mr-5 w-6 shrink-0 text-right text-xs leading-7 text-slate-400 dark:text-slate-600 sm:leading-8">
-                  {lineIdx + 1}
+        {/* Collapsible Inline Filter Strip */}
+        {filtersOpen && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs shadow-sm dark:border-white/[0.07] dark:bg-[#0e131d]/75">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="mr-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                  Уровень:
                 </span>
-                <div className="whitespace-pre-wrap break-all">
-                  {line.chars.map((ch, offset) => {
-                    const globalIdx = line.startIdx + offset;
-                    const entry = entries[globalIdx];
-                    const isCurrent = globalIdx === cursor && status !== 'completed';
-                    const isNewline = ch === '\n';
-
-                    let charClass = 'text-slate-400 dark:text-slate-500';
-                    let displayChar = isNewline ? '↵' : ch;
-
-                    if (entry) {
-                      if (isBlindMasked) {
-                        charClass = 'text-purple-600 dark:text-purple-300/90';
-                        if (!isNewline && ch !== ' ') {
-                          displayChar = '•';
-                        }
-                      } else if (entry.correct) {
-                        charClass = entry.autoIndented
-                          ? 'text-emerald-600/45 dark:text-emerald-500/50'
-                          : 'text-emerald-600 dark:text-emerald-300';
-                      } else {
-                        charClass =
-                          'rounded bg-rose-500/15 text-rose-700 underline decoration-rose-500 dark:bg-rose-500/25 dark:text-rose-300 dark:decoration-rose-400';
-                      }
-                    } else if (isCurrent) {
-                      charClass = 'text-slate-950 dark:text-white';
-                    }
-
-                    return (
-                      <span
-                        key={globalIdx}
-                        ref={isCurrent ? caretRef : undefined}
-                        className={`relative inline-block ${
-                          isNewline ? 'ml-0.5 text-xs opacity-60' : ''
-                        } ${charClass}`}
-                      >
-                        {isCurrent && focused && (
-                          <span className="caret-pulse absolute -left-[1px] top-1 bottom-1 w-[2px] rounded-full bg-emerald-500 shadow-[0_0_8px_#10b981] dark:bg-emerald-400" />
-                        )}
-                        {displayChar}
-                      </span>
-                    );
-                  })}
-                </div>
+                {DIFFICULTY_PILLS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => {
+                      setDifficulty(opt.value);
+                      setSnippetIdx(0);
+                    }}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                      difficulty === opt.value
+                        ? 'bg-emerald-600/15 text-emerald-800 ring-1 ring-emerald-600/30 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-0'
+                        : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
-            ))}
+
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="mr-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                  Длина:
+                </span>
+                {LENGTH_PILLS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => {
+                      setLengthFilter(opt.value);
+                      setSnippetIdx(0);
+                    }}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                      lengthFilter === opt.value
+                        ? 'bg-emerald-600/15 text-emerald-800 ring-1 ring-emerald-600/30 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-0'
+                        : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDifficulty('all');
+                  setLengthFilter('all');
+                  setSnippetIdx(0);
+                }}
+                className="text-[11px] font-medium text-slate-600 underline-offset-2 hover:text-slate-950 hover:underline dark:text-slate-400 dark:hover:text-slate-200"
+              >
+                Сбросить
+              </button>
+            )}
           </div>
+        )}
+      </div>
+
+      {/* Zone B: Hero Typing Workspace */}
+      <div className="space-y-3 pt-1">
+        {/* Typographic Telemetry & Lesson Pager */}
+        <div className="flex flex-wrap items-baseline justify-between gap-3 px-1">
+          <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1.5 tabular-nums">
+            <div className="flex items-baseline gap-1.5">
+              <span className="font-mono text-2xl font-bold tracking-tight text-emerald-700 dark:text-emerald-400 sm:text-[28px]">
+                {Math.round(liveMetrics.wpm)}
+              </span>
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-500">
+                WPM
+              </span>
+            </div>
+
+            <div className="flex items-baseline gap-1.5 text-sm">
+              <span className="text-xs text-slate-600 dark:text-slate-500">Точность</span>
+              <span className="font-mono font-semibold text-slate-950 dark:text-slate-200">
+                {liveMetrics.accuracy.toFixed(1)}%
+              </span>
+              {charsIncorrect > 0 && (
+                <span className="font-mono text-[11px] text-rose-600 dark:text-rose-400">
+                  ({charsIncorrect} ош.)
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-baseline gap-1.5 text-sm">
+              <span className="text-xs text-slate-600 dark:text-slate-500">Серия</span>
+              <span className="font-mono font-semibold text-amber-700 dark:text-amber-400">
+                x{streak}
+              </span>
+            </div>
+
+            <div className="flex items-baseline gap-1.5 text-sm">
+              <span className="font-mono text-xs text-slate-700 dark:text-slate-400">
+                {(elapsedMs / 1000).toFixed(1)}s
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={handlePrevSnippet}
+              title="Предыдущий урок"
+              aria-label="Предыдущий урок"
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-300/90 bg-white text-slate-700 shadow-sm transition hover:border-slate-400 hover:text-slate-950 dark:border-transparent dark:bg-transparent dark:text-slate-400 dark:shadow-none dark:hover:bg-white/[0.06] dark:hover:text-slate-100"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSyllabusOpen(true)}
+              className="rounded-lg border border-slate-300/90 bg-white px-2.5 py-1 font-mono text-xs tabular-nums text-slate-800 shadow-sm transition hover:border-slate-400 hover:text-slate-950 dark:border-transparent dark:bg-transparent dark:text-slate-300 dark:shadow-none dark:hover:bg-white/[0.06] dark:hover:text-white"
+              title="Выбрать урок из карты курса"
+            >
+              Урок {safeIdx + 1} / {filteredSnippets.length}
+            </button>
+            <button
+              type="button"
+              onClick={handleNextSnippet}
+              title="Следующий урок"
+              aria-label="Следующий урок"
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-300/90 bg-white text-slate-700 shadow-sm transition hover:border-slate-400 hover:text-slate-950 dark:border-transparent dark:bg-transparent dark:text-slate-400 dark:shadow-none dark:hover:bg-white/[0.06] dark:hover:text-slate-100"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Wrong Keyboard Layout Alert */}
+        {layoutWarning && (
+          <div className="flex items-center gap-2.5 rounded-xl border border-amber-500/50 bg-amber-500/15 px-4 py-2.5 text-xs font-medium text-amber-950 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
+            <Languages className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
+            <span>{layoutWarning}</span>
+          </div>
+        )}
+
+        {/* Code Editor Card — Unblurred, Crisp, Immediate */}
+        <div
+          onClick={() => textareaRef.current?.focus()}
+          className={`relative cursor-text overflow-hidden rounded-2xl border bg-white transition-colors dark:bg-[#0e131d] dark:shadow-2xl dark:shadow-black/40 ${
+            status === 'failed'
+              ? 'border-rose-500 ring-2 ring-rose-500/15 dark:border-rose-500/60 dark:ring-0'
+              : focused || status === 'running'
+                ? 'border-emerald-500 shadow-md shadow-emerald-950/[0.06] ring-2 ring-emerald-500/15 dark:border-emerald-500/40 dark:ring-0'
+                : 'border-slate-300 shadow-md shadow-slate-900/[0.06] dark:border-white/[0.08]'
+          }`}
+        >
+          {/* Integrated Progress Line */}
+          <div className="h-[3px] w-full bg-slate-200 dark:h-[2px] dark:bg-white/[0.04]">
+            <div
+              className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-150"
+              style={{ width: `${liveMetrics.progress}%` }}
+            />
+          </div>
+
+          {/* Minimal Editor Header */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/95 px-5 py-3 dark:border-white/[0.06] dark:bg-transparent sm:px-6">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-semibold text-slate-900 dark:text-slate-100">
+                {currentSnippet?.title ?? 'Snippet'}
+              </span>
+              <span className="text-slate-400 dark:text-slate-600">·</span>
+              <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                {diffMeta.short} · {lengthMeta.short} · {target.length} симв.
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 text-xs">
+              {mode === 'blind' && (
+                <span className="rounded-md bg-purple-500/15 px-2 py-0.5 font-mono text-[10px] font-medium text-purple-800 dark:text-purple-300">
+                  BLIND
+                </span>
+              )}
+              {mode === 'sudden_death' && (
+                <span className="rounded-md bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-medium text-rose-800 dark:text-rose-300">
+                  SUDDEN DEATH
+                </span>
+              )}
+              {status === 'idle' && (
+                <span className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-600 dark:bg-emerald-500" />
+                  Начните печатать ({trackMeta.script === 'latin' ? 'EN' : 'RU / KZ'})
+                </span>
+              )}
+              {status === 'running' && (
+                <span className="font-mono text-[11px] text-slate-500 dark:text-slate-500">
+                  Esc — заново
+                </span>
+              )}
+            </div>
+          </div>
+
+          <textarea
+            ref={textareaRef}
+            value=""
+            onChange={() => {}}
+            onKeyDown={handleTextareaKeyDown}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            spellCheck={false}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            aria-label="Поле ввода тренажёра слепой печати"
+            className="sr-only"
+          />
+
+          <div className="thin-scrollbar relative max-h-[420px] overflow-y-auto p-6 font-mono text-[16px] leading-8 sm:p-8 sm:text-[18px] sm:leading-9">
+            <div className="overflow-x-auto select-none">
+              {lines.map((line, lineIdx) => (
+                <div key={lineIdx} className="flex">
+                  <span className="mr-5 w-6 shrink-0 text-right text-xs leading-8 text-slate-400 dark:text-slate-600 sm:leading-9">
+                    {lineIdx + 1}
+                  </span>
+                  <div className="whitespace-pre-wrap break-all">
+                    {line.chars.map((ch, offset) => {
+                      const globalIdx = line.startIdx + offset;
+                      const entry = entries[globalIdx];
+                      const isCurrent =
+                        globalIdx === cursor && status !== 'completed' && status !== 'failed';
+                      const isNewline = ch === '\n';
+
+                      let charClass = 'text-slate-600 dark:text-slate-500';
+                      let displayChar = isNewline ? '↵' : ch;
+
+                      if (entry) {
+                        if (isBlindMasked) {
+                          charClass = 'text-purple-700 dark:text-purple-300/90';
+                          if (!isNewline && ch !== ' ') {
+                            displayChar = '•';
+                          }
+                        } else if (entry.correct) {
+                          charClass = entry.autoIndented
+                            ? 'text-emerald-700/45 dark:text-emerald-400/45'
+                            : 'text-emerald-700 dark:text-emerald-400';
+                        } else {
+                          charClass =
+                            'rounded bg-rose-500/20 text-rose-800 underline decoration-rose-600 dark:bg-rose-500/25 dark:text-rose-300 dark:decoration-rose-400';
+                        }
+                      } else if (isCurrent) {
+                        charClass =
+                          'rounded-[3px] bg-emerald-500/20 text-slate-950 dark:bg-emerald-500/15 dark:text-white';
+                      }
+
+                      return (
+                        <span
+                          key={globalIdx}
+                          ref={isCurrent ? caretRef : undefined}
+                          className={`relative inline-block ${
+                            isNewline ? 'ml-0.5 text-xs opacity-60' : ''
+                          } ${charClass}`}
+                        >
+                          {isCurrent && (
+                            <span
+                              className={`caret-pulse absolute -left-[1px] top-1.5 bottom-1.5 w-[2px] rounded-full bg-emerald-600 dark:bg-emerald-400 ${
+                                focused ? 'shadow-[0_0_8px_#10b981]' : 'opacity-80'
+                              }`}
+                            />
+                          )}
+                          {displayChar}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Quiet Action Strip */}
+        <div
+          className={`flex flex-wrap items-center justify-center gap-1.5 text-xs transition-opacity duration-300 ${
+            isZenDimmed ? 'opacity-35 hover:opacity-100' : 'opacity-100'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => resetRun(true)}
+            className="flex items-center gap-1.5 rounded-xl border border-slate-300/90 bg-white px-3 py-1.5 font-medium text-slate-700 shadow-sm transition hover:border-slate-400 hover:bg-slate-50 hover:text-slate-950 dark:border-transparent dark:bg-transparent dark:text-slate-400 dark:shadow-none dark:hover:bg-white/[0.06] dark:hover:text-slate-100"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>Заново</span>
+            <kbd className="hidden rounded border border-slate-300 bg-slate-100 px-1 py-0.5 font-mono text-[10px] text-slate-600 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-slate-400 sm:inline">
+              Esc
+            </kbd>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleNextSnippet}
+            className="flex items-center gap-1.5 rounded-xl border border-slate-300/90 bg-white px-3 py-1.5 font-medium text-slate-700 shadow-sm transition hover:border-slate-400 hover:bg-slate-50 hover:text-slate-950 dark:border-transparent dark:bg-transparent dark:text-slate-400 dark:shadow-none dark:hover:bg-white/[0.06] dark:hover:text-slate-100"
+          >
+            <span>Следующий</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleRandomSnippet}
+            className="flex items-center gap-1.5 rounded-xl border border-slate-300/90 bg-white px-3 py-1.5 font-medium text-slate-700 shadow-sm transition hover:border-slate-400 hover:bg-slate-50 hover:text-slate-950 dark:border-transparent dark:bg-transparent dark:text-slate-400 dark:shadow-none dark:hover:bg-white/[0.06] dark:hover:text-slate-100"
+          >
+            <Shuffle className="h-3.5 w-3.5" />
+            <span>Случайный</span>
+          </button>
+
+          <span className="mx-1 h-4 w-px bg-slate-300 dark:bg-white/[0.08]" />
+
+          <button
+            type="button"
+            onClick={() => setShowGuide((v) => !v)}
+            className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-medium transition ${
+              showGuide
+                ? 'border-sky-500/50 bg-sky-50 text-sky-800 shadow-sm dark:border-transparent dark:bg-sky-500/10 dark:text-sky-300 dark:shadow-none'
+                : 'border-slate-300/90 bg-white text-slate-700 shadow-sm hover:border-slate-400 hover:bg-slate-50 hover:text-slate-950 dark:border-transparent dark:bg-transparent dark:text-slate-400 dark:shadow-none dark:hover:bg-white/[0.06] dark:hover:text-slate-100'
+            }`}
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            <span>Разбор кода</span>
+          </button>
         </div>
       </div>
 
-      {/* Educational Code Breakdown Card */}
+      {/* Zone C: Calm Collapsible Learning Card */}
       {showGuide && currentSnippet && status !== 'completed' && (
-        <div className="rounded-2xl border border-slate-200 bg-white/85 p-4 shadow-sm dark:border-slate-800/80 dark:bg-obsidian-900/70 sm:p-5">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <BookOpen className="h-4 w-4 text-sky-600 dark:text-sky-400" />
-              <span className="text-xs font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
-                Что делает этот код · {currentSnippet.topic || currentSnippet.title}
+        <div
+          className={`rounded-2xl border border-slate-300 bg-white px-5 py-4 shadow-sm transition-opacity duration-300 dark:border-white/[0.06] dark:bg-white/[0.02] dark:shadow-none ${
+            isZenDimmed ? 'opacity-35 hover:opacity-100' : 'opacity-100'
+          }`}
+        >
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs">
+              <span className="font-semibold text-slate-900 dark:text-slate-200">
+                О чём этот код
               </span>
+              {currentSnippet.topic && (
+                <>
+                  <span className="text-slate-400 dark:text-slate-600">·</span>
+                  <span className="font-medium text-sky-700 dark:text-sky-400">
+                    {currentSnippet.topic}
+                  </span>
+                </>
+              )}
             </div>
-            <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-              Урок {safeIdx + 1} из {filteredSnippets.length}
-            </span>
+            <button
+              type="button"
+              onClick={() => setShowGuide(false)}
+              className="text-[11px] font-medium text-slate-500 transition hover:text-slate-900 dark:text-slate-500 dark:hover:text-slate-300"
+            >
+              Скрыть
+            </button>
           </div>
 
           <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-300">
@@ -1022,13 +1114,10 @@ export function TypingArena({
 
           {currentSnippet.keyConcepts && currentSnippet.keyConcepts.length > 0 && (
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-[11px] font-medium text-slate-500">
-                Запомнить синтаксис:
-              </span>
               {currentSnippet.keyConcepts.map((concept) => (
                 <span
                   key={concept}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-[11px] text-emerald-700 dark:border-slate-700/80 dark:bg-obsidian-950 dark:text-emerald-300"
+                  className="rounded-lg border border-slate-300 bg-slate-100 px-2.5 py-1 font-mono text-[11px] text-emerald-800 dark:border-white/[0.07] dark:bg-white/[0.03] dark:text-emerald-300"
                 >
                   {concept}
                 </span>
@@ -1040,18 +1129,18 @@ export function TypingArena({
 
       {/* Sudden Death Failure Banner */}
       {status === 'failed' && (
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-rose-500/35 bg-rose-500/10 p-5">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-rose-500/20 text-rose-600 dark:text-rose-400">
-              <AlertTriangle className="h-6 w-6" />
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-500/20 text-rose-600 dark:text-rose-400">
+              <AlertTriangle className="h-5 w-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-rose-900 dark:text-rose-200">
-                Sudden Death — забег остановлен на первой ошибке!
+              <h3 className="text-sm font-bold text-rose-900 dark:text-rose-200">
+                Sudden Death — забег остановлен на первой ошибке
               </h3>
-              <p className="text-xs text-rose-700 dark:text-rose-300/80">
+              <p className="mt-0.5 text-xs text-rose-700 dark:text-rose-300/80">
                 Пройдено {liveMetrics.progress}% сниппета со скоростью{' '}
-                {Math.round(liveMetrics.wpm)} WPM. Нажмите Esc или «Сброс», чтобы попробовать снова.
+                {Math.round(liveMetrics.wpm)} WPM.
               </p>
             </div>
           </div>
@@ -1060,44 +1149,44 @@ export function TypingArena({
             onClick={() => resetRun(true)}
             className="rounded-xl bg-rose-500 px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-400"
           >
-            Попробовать снова
+            Попробовать снова (Esc)
           </button>
         </div>
       )}
 
-      {/* Completed Summary, Record Replacement Status & Learning Recap */}
+      {/* Completed Summary */}
       {status === 'completed' && (
-        <div className="space-y-4 rounded-2xl border border-emerald-500/35 bg-white p-5 shadow-xl dark:bg-obsidian-900/90 dark:shadow-emerald-950/20">
+        <div className="space-y-4 rounded-2xl border border-emerald-500/45 bg-white p-5 shadow-lg dark:border-emerald-500/25 dark:bg-[#0e131d] sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-lg font-bold text-slate-900 dark:text-white">Забег завершён!</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-600 dark:text-slate-400">
                 {trackMeta.label} · «{currentSnippet?.title}» · режим{' '}
                 <span className="font-mono">{mode}</span>
               </p>
             </div>
 
             {user ? (
-              <div className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                <Database className="h-3.5 w-3.5" />
+              <div className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-800 dark:text-emerald-300">
+                <Cloud className="h-3.5 w-3.5" />
                 {saving
-                  ? 'Синхронизация с Neon PostgreSQL...'
+                  ? 'Сохранение в облако...'
                   : saveOutcome?.isNewRecord
-                    ? 'Новый рекорд перезаписан в Neon PostgreSQL'
-                    : 'Прежний лучший рекорд сохранён в Neon PostgreSQL'}
+                    ? 'Новый рекорд сохранён в облаке'
+                    : 'Лучший рекорд в облаке актуален'}
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-1.5 text-xs text-sky-800 dark:text-sky-200">
+                <span className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs text-slate-700 dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-slate-300">
                   <HardDrive className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
-                  Локально в браузере (1 рекорд на язык) · в БД не уходит
+                  Сохранено локально в браузере
                 </span>
                 <button
                   type="button"
                   onClick={onOpenAuth}
-                  className="rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-600 dark:text-obsidian-950 dark:hover:bg-emerald-400"
+                  className="rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
                 >
-                  Войти для глобального топа
+                  Войти для общего топа
                 </button>
               </div>
             )}
@@ -1107,14 +1196,14 @@ export function TypingArena({
             <div
               className={`flex items-center gap-2.5 rounded-xl border px-4 py-3 text-xs font-medium ${
                 saveOutcome.isNewRecord
-                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200'
-                  : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700/80 dark:bg-obsidian-950/70 dark:text-slate-300'
+                  ? 'border-amber-500/45 bg-amber-500/10 text-amber-950 dark:text-amber-200'
+                  : 'border-slate-300 bg-slate-50 text-slate-800 dark:border-white/[0.08] dark:bg-white/[0.02] dark:text-slate-300'
               }`}
             >
               <Trophy
                 className={`h-4 w-4 shrink-0 ${
                   saveOutcome.isNewRecord
-                    ? 'text-amber-500 dark:text-amber-400'
+                    ? 'text-amber-600 dark:text-amber-400'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               />
@@ -1122,40 +1211,40 @@ export function TypingArena({
                 <span>
                   <strong>Новый личный рекорд по {trackMeta.label}!</strong>{' '}
                   {saveOutcome.previousBestWpm !== null
-                    ? `Предыдущий рекорд (${Math.round(saveOutcome.previousBestWpm)} WPM) заменён на ${Math.round(liveMetrics.wpm)} WPM.`
-                    : `Первый сохранённый рекорд по этому языку: ${Math.round(liveMetrics.wpm)} WPM.`}
+                    ? `Предыдущий рекорд (${Math.round(saveOutcome.previousBestWpm)} WPM) улучшен до ${Math.round(liveMetrics.wpm)} WPM.`
+                    : `Первый рекорд по этому треку: ${Math.round(liveMetrics.wpm)} WPM.`}
                 </span>
               ) : (
                 <span>
-                  Текущий рекорд по <strong>{trackMeta.label}</strong> (
+                  Ваш лучший рекорд по <strong>{trackMeta.label}</strong> (
                   <strong>{Math.round(saveOutcome.previousBestWpm ?? 0)} WPM</strong>) остался
-                  нетронутым — более слабая попытка не занимает место в БД.
+                  прежним.
                 </span>
               )}
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="rounded-xl bg-slate-100 p-3 dark:bg-obsidian-950/80">
-              <div className="text-[11px] uppercase tracking-wider text-slate-500">Чистый WPM</div>
-              <div className="font-mono text-2xl font-bold text-emerald-600 dark:text-emerald-400">
+          <div className="grid grid-cols-2 gap-3 tabular-nums sm:grid-cols-4">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-transparent dark:bg-white/[0.03]">
+              <div className="text-[11px] uppercase tracking-wider text-slate-600 dark:text-slate-500">Чистый WPM</div>
+              <div className="font-mono text-2xl font-bold text-emerald-700 dark:text-emerald-400">
                 {Math.round(liveMetrics.wpm)}
               </div>
             </div>
-            <div className="rounded-xl bg-slate-100 p-3 dark:bg-obsidian-950/80">
-              <div className="text-[11px] uppercase tracking-wider text-slate-500">Raw WPM</div>
-              <div className="font-mono text-2xl font-bold text-slate-800 dark:text-slate-200">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-transparent dark:bg-white/[0.03]">
+              <div className="text-[11px] uppercase tracking-wider text-slate-600 dark:text-slate-500">Raw WPM</div>
+              <div className="font-mono text-2xl font-bold text-slate-900 dark:text-slate-200">
                 {Math.round(liveMetrics.rawWpm)}
               </div>
             </div>
-            <div className="rounded-xl bg-slate-100 p-3 dark:bg-obsidian-950/80">
-              <div className="text-[11px] uppercase tracking-wider text-slate-500">Точность</div>
-              <div className="font-mono text-2xl font-bold text-sky-600 dark:text-sky-300">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-transparent dark:bg-white/[0.03]">
+              <div className="text-[11px] uppercase tracking-wider text-slate-600 dark:text-slate-500">Точность</div>
+              <div className="font-mono text-2xl font-bold text-sky-700 dark:text-sky-300">
                 {liveMetrics.accuracy.toFixed(1)}%
               </div>
             </div>
-            <div className="rounded-xl bg-slate-100 p-3 dark:bg-obsidian-950/80">
-              <div className="text-[11px] uppercase tracking-wider text-slate-500">Время</div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-transparent dark:bg-white/[0.03]">
+              <div className="text-[11px] uppercase tracking-wider text-slate-600 dark:text-slate-500">Время</div>
               <div className="font-mono text-2xl font-bold text-slate-900 dark:text-white">
                 {(elapsedMs / 1000).toFixed(1)}s
               </div>
@@ -1163,8 +1252,8 @@ export function TypingArena({
           </div>
 
           {currentSnippet && (
-            <div className="rounded-xl border border-sky-500/25 bg-sky-500/5 p-4">
-              <div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+            <div className="rounded-xl border border-sky-500/30 bg-sky-500/5 p-4">
+              <div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-800 dark:text-sky-300">
                 <Sparkles className="h-3.5 w-3.5" />
                 Что вы только что закрепили: {currentSnippet.topic || currentSnippet.title}
               </div>
@@ -1174,7 +1263,7 @@ export function TypingArena({
                   {currentSnippet.keyConcepts.map((concept) => (
                     <span
                       key={concept}
-                      className="rounded-md bg-white px-2 py-0.5 font-mono text-[11px] text-emerald-700 ring-1 ring-slate-200 dark:bg-obsidian-950 dark:text-emerald-300 dark:ring-slate-800"
+                      className="rounded-md bg-white px-2 py-0.5 font-mono text-[11px] text-emerald-800 ring-1 ring-slate-300 dark:bg-white/[0.04] dark:text-emerald-300 dark:ring-white/[0.08]"
                     >
                       {concept}
                     </span>
@@ -1190,7 +1279,7 @@ export function TypingArena({
             <button
               type="button"
               onClick={() => resetRun(true)}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-4 py-2 text-xs font-medium text-slate-700 transition hover:border-slate-400 dark:border-slate-700 dark:bg-obsidian-950 dark:text-slate-200 dark:hover:border-slate-500"
+              className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-800 shadow-sm transition hover:border-slate-400 hover:bg-slate-50 dark:border-white/[0.1] dark:bg-white/[0.04] dark:text-slate-200 dark:shadow-none dark:hover:bg-white/[0.08]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               Повторить
@@ -1199,7 +1288,7 @@ export function TypingArena({
               <button
                 type="button"
                 onClick={handlePracticeBlindSame}
-                className="flex items-center gap-1.5 rounded-xl border border-purple-500/40 bg-purple-500/15 px-4 py-2 text-xs font-semibold text-purple-800 transition hover:bg-purple-500/25 dark:text-purple-200"
+                className="flex items-center gap-1.5 rounded-xl border border-purple-500/45 bg-purple-500/10 px-4 py-2 text-xs font-semibold text-purple-900 transition hover:bg-purple-500/20 dark:text-purple-200"
               >
                 <EyeOff className="h-3.5 w-3.5" />
                 Закрепить вслепую (Blind)
@@ -1208,7 +1297,7 @@ export function TypingArena({
             <button
               type="button"
               onClick={handleNextSnippet}
-              className="flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-600 dark:text-obsidian-950 dark:hover:bg-emerald-400"
+              className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
             >
               Следующий урок
               <ArrowRight className="h-3.5 w-3.5" />
@@ -1224,6 +1313,16 @@ export function TypingArena({
           onClose={() => setSoundModalOpen(false)}
         />
       )}
+
+      <TrackPickerModal
+        open={trackPickerOpen}
+        onClose={() => setTrackPickerOpen(false)}
+        activeCategory={category}
+        activeLanguage={language}
+        snippets={snippets}
+        completedSlugs={completedSlugs}
+        onSelectTrack={handleSelectTrack}
+      />
 
       <SyllabusModal
         open={syllabusOpen}

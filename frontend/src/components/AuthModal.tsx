@@ -34,11 +34,11 @@ export function AuthModal({ onClose, onSuccess }: AuthModalProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-      <div className="relative w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-obsidian-900 dark:shadow-emerald-950/30">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+      <div className="relative w-full max-w-md rounded-2xl border border-slate-300 bg-white p-6 shadow-2xl dark:border-white/[0.08] dark:bg-[#0e131d]">
         <button
           onClick={onClose}
-          className="absolute right-4 top-4 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+          className="absolute right-4 top-4 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-white/[0.06] dark:hover:text-slate-100"
           aria-label="Закрыть"
         >
           <X className="h-5 w-5" />
@@ -51,7 +51,7 @@ export function AuthModal({ onClose, onSuccess }: AuthModalProps) {
           <div>
             <h2 className="text-lg font-bold text-slate-900 dark:text-white">Аккаунт BlindCode</h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Необязателен для игры · нужен для глобального топа в PostgreSQL
+              Необязателен для тренировки · нужен для общего рейтинга
             </p>
           </div>
         </div>

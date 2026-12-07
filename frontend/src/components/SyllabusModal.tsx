@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { X } from 'lucide-react';
 import type { Difficulty, LengthTier, Snippet } from '../types';
 
 interface SyllabusModalProps {
@@ -134,15 +135,15 @@ export function SyllabusModal({
       onClick={onClose}
     >
       <div
-        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-[#0d1422]"
+        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-2xl dark:border-white/[0.08] dark:bg-[#0e131d]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="border-b border-slate-200 px-5 py-4 dark:border-slate-800 sm:px-6">
+        <div className="border-b border-slate-200 px-5 py-4 dark:border-white/[0.07] sm:px-6">
           <div className="flex items-start justify-between gap-4">
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
                   Карта курса
                 </span>
                 <span className="text-xs text-slate-500 dark:text-slate-400">
@@ -161,9 +162,10 @@ export function SyllabusModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              aria-label="Закрыть карту курса"
+              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-white/[0.06] dark:hover:text-slate-200"
             >
-              Закрыть (Esc)
+              <X className="h-4 w-4" />
             </button>
           </div>
 
@@ -230,15 +232,15 @@ export function SyllabusModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4 sm:px-6">
+        <div className="thin-scrollbar flex-1 space-y-5 overflow-y-auto px-5 py-4 sm:px-6">
           {visibleModules.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
+            <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-white/[0.1] dark:text-slate-400">
               По запросу «{query}» уроки не найдены.
             </div>
           ) : (
             visibleModules.map((mod) => (
               <section key={mod.name} className="space-y-2.5">
-                <div className="sticky top-0 z-10 flex items-center justify-between rounded-lg border border-slate-200/80 bg-slate-100/95 px-3 py-2 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
+                <div className="sticky top-0 z-10 flex items-center justify-between rounded-lg border border-slate-200/80 bg-slate-100/95 px-3 py-2 backdrop-blur dark:border-white/[0.08] dark:bg-[#131926]/95">
                   <h3 className="text-xs font-bold tracking-wide text-slate-800 dark:text-slate-200 sm:text-sm">
                     {mod.name}
                   </h3>
