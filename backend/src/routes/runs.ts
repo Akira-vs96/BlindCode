@@ -4,6 +4,7 @@ import { pool } from '../db/pool.js';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import { runSubmitRateLimiter } from '../middleware/security.js';
 import { SUPPORTED_LANGUAGES } from '../config/tracks.js';
+import { invalidateLeaderboardCache } from './leaderboard.js';
 
 export const runsRouter = Router();
 
@@ -16,6 +17,54 @@ const submitRunSchema = z.object({
   charsIncorrect: z.number().int().min(0).max(50_000),
 });
 
+export interface ComputedRunMetrics {
+  computedWpm: number;
+  computedRawWpm: number;
+  computedAccuracy: number;
+  plausible: boolean;
+}
+
+export function computeRunMetrics(input: {
+  durationMs: number;
+  charsCorrect: number;
+  charsIncorrect: number;
+}): ComputedRunMetrics {
+  const totalTyped = input.charsCorrect + input.charsIncorrect;
+  const minutes = input.durationMs / 60_000;
+  const computedWpm = Number(((input.charsCorrect / 5) / minutes).toFixed(2));
+  const computedRawWpm = Number(((totalTyped / 5) / minutes).toFixed(2));
+  const computedAccuracy = Number(((input.charsCorrect / Math.max(1, totalTyped)) * 100).toFixed(2));
+  const plausible = computedWpm <= 300 && computedRawWpm <= 380;
+  return { computedWpm, computedRawWpm, computedAccuracy, plausible };
+}
+
+type RunRow = {
+  id: string;
+  language: string;
+  mode: string;
+  wpm: string;
+  raw_wpm: string;
+  accuracy: string;
+  duration_ms: number;
+  chars_correct: number;
+  chars_incorrect: number;
+  created_at: string;
+};
+
+const formatRun = (row: RunRow) => ({
+  id: row.id,
+  language: row.language,
+  mode: row.mode,
+  wpm: Number(row.wpm),
+  rawWpm: Number(row.raw_wpm),
+  accuracy: Number(row.accuracy),
+  durationMs: row.duration_ms,
+  charsCorrect: row.chars_correct,
+  charsIncorrect: row.chars_incorrect,
+  createdAt: row.created_at,
+  source: 'cloud' as const,
+});
+
 // Authenticated users only — guest runs are strictly kept in localStorage and never stored in PostgreSQL
 runsRouter.post('/', requireAuth, runSubmitRateLimiter, async (req: AuthenticatedRequest, res, next) => {
   try {
@@ -26,50 +75,45 @@ runsRouter.post('/', requireAuth, runSubmitRateLimiter, async (req: Authenticate
     }
 
     const { snippetId, language, mode, durationMs, charsCorrect, charsIncorrect } = parsed.data;
-    const totalTyped = charsCorrect + charsIncorrect;
+    const { computedWpm, computedRawWpm, computedAccuracy, plausible } = computeRunMetrics({
+      durationMs,
+      charsCorrect,
+      charsIncorrect,
+    });
 
-    // Server-side metric calculation & anti-cheat sanity checks
-    const minutes = durationMs / 60_000;
-    const computedWpm = Number(((charsCorrect / 5) / minutes).toFixed(2));
-    const computedRawWpm = Number(((totalTyped / 5) / minutes).toFixed(2));
-    const computedAccuracy = Number(((charsCorrect / Math.max(1, totalTyped)) * 100).toFixed(2));
-
-    if (computedWpm > 300 || computedRawWpm > 380) {
+    if (!plausible) {
       res.status(422).json({ error: 'Run rejected by anti-cheat sanity check (implausible WPM).' });
       return;
     }
 
     let verifiedSnippetId: string | null = null;
     if (snippetId) {
-      const snippetRes = await pool.query<{ id: string; content: string }>(
-        'SELECT id, content FROM snippets WHERE id = $1 LIMIT 1',
+      const snippetRes = await pool.query<{ id: string; content: string; language: string }>(
+        'SELECT id, content, language FROM snippets WHERE id = $1 LIMIT 1',
         [snippetId]
       );
-      if (!snippetRes.rows[0]) {
+      const snippet = snippetRes.rows[0];
+      if (!snippet) {
         res.status(400).json({ error: 'Referenced snippet does not exist.' });
         return;
       }
-      if (charsCorrect > snippetRes.rows[0].content.length * 2 + 50) {
+      if (snippet.language !== language) {
+        res.status(400).json({ error: 'Run language does not match referenced snippet.' });
+        return;
+      }
+      if (
+        charsCorrect > snippet.content.length * 2 + 50 ||
+        charsCorrect + charsIncorrect > snippet.content.length * 4 + 100
+      ) {
         res.status(422).json({ error: 'Character count exceeds snippet length.' });
         return;
       }
-      verifiedSnippetId = snippetRes.rows[0].id;
+      verifiedSnippetId = snippet.id;
     }
 
     const userId = req.user!.sub;
 
-    const existingRes = await pool.query<{
-      id: string;
-      language: string;
-      mode: string;
-      wpm: string;
-      raw_wpm: string;
-      accuracy: string;
-      duration_ms: number;
-      chars_correct: number;
-      chars_incorrect: number;
-      created_at: string;
-    }>(
+    const existingRes = await pool.query<RunRow>(
       `SELECT id, language, mode, wpm, raw_wpm, accuracy, duration_ms, chars_correct, chars_incorrect, created_at
        FROM typing_runs
        WHERE user_id = $1 AND language = $2
@@ -84,20 +128,6 @@ runsRouter.post('/', requireAuth, runSubmitRateLimiter, async (req: Authenticate
       computedWpm > Number(existing.wpm) ||
       (computedWpm === Number(existing.wpm) && computedAccuracy >= Number(existing.accuracy));
 
-    const formatRun = (row: NonNullable<typeof existing>) => ({
-      id: row.id,
-      language: row.language,
-      mode: row.mode,
-      wpm: Number(row.wpm),
-      rawWpm: Number(row.raw_wpm),
-      accuracy: Number(row.accuracy),
-      durationMs: row.duration_ms,
-      charsCorrect: row.chars_correct,
-      charsIncorrect: row.chars_incorrect,
-      createdAt: row.created_at,
-      source: 'cloud' as const,
-    });
-
     if (!isBetter && existing) {
       res.status(200).json({
         run: formatRun(existing),
@@ -107,18 +137,8 @@ runsRouter.post('/', requireAuth, runSubmitRateLimiter, async (req: Authenticate
       return;
     }
 
-    const { rows } = await pool.query<{
-      id: string;
-      language: string;
-      mode: string;
-      wpm: string;
-      raw_wpm: string;
-      accuracy: string;
-      duration_ms: number;
-      chars_correct: number;
-      chars_incorrect: number;
-      created_at: string;
-    }>(
+    // Atomic conditional upsert prevents a slower concurrent run from overwriting a faster record
+    const { rows } = await pool.query<RunRow>(
       `INSERT INTO typing_runs (
          user_id, snippet_id, language, mode,
          wpm, raw_wpm, accuracy, duration_ms,
@@ -135,6 +155,8 @@ runsRouter.post('/', requireAuth, runSubmitRateLimiter, async (req: Authenticate
          chars_correct = EXCLUDED.chars_correct,
          chars_incorrect = EXCLUDED.chars_incorrect,
          created_at = NOW()
+       WHERE EXCLUDED.wpm > typing_runs.wpm
+          OR (EXCLUDED.wpm = typing_runs.wpm AND EXCLUDED.accuracy >= typing_runs.accuracy)
        RETURNING id, language, mode, wpm, raw_wpm, accuracy, duration_ms, chars_correct, chars_incorrect, created_at`,
       [
         userId,
@@ -150,6 +172,25 @@ runsRouter.post('/', requireAuth, runSubmitRateLimiter, async (req: Authenticate
       ]
     );
 
+    if (rows.length === 0) {
+      // Lost race against a faster concurrent run — fetch and return the winning record
+      const currentBestRes = await pool.query<RunRow>(
+        `SELECT id, language, mode, wpm, raw_wpm, accuracy, duration_ms, chars_correct, chars_incorrect, created_at
+         FROM typing_runs
+         WHERE user_id = $1 AND language = $2
+         LIMIT 1`,
+        [userId, language]
+      );
+      const currentBest = currentBestRes.rows[0];
+      res.status(200).json({
+        run: currentBest ? formatRun(currentBest) : null,
+        isNewRecord: false,
+        previousBestWpm: currentBest ? Number(currentBest.wpm) : previousBestWpm,
+      });
+      return;
+    }
+
+    invalidateLeaderboardCache();
     res.status(201).json({
       run: formatRun(rows[0]),
       isNewRecord: true,
@@ -165,19 +206,7 @@ runsRouter.get('/me', requireAuth, async (req: AuthenticatedRequest, res, next) 
     const userId = req.user!.sub;
 
     const [historyRes, statsRes] = await Promise.all([
-      pool.query<{
-        id: string;
-        language: string;
-        mode: string;
-        wpm: string;
-        raw_wpm: string;
-        accuracy: string;
-        duration_ms: number;
-        chars_correct: number;
-        chars_incorrect: number;
-        created_at: string;
-        snippet_title: string | null;
-      }>(
+      pool.query<RunRow & { snippet_title: string | null }>(
         `SELECT r.id, r.language, r.mode, r.wpm, r.raw_wpm, r.accuracy,
                 r.duration_ms, r.chars_correct, r.chars_incorrect, r.created_at,
                 s.title AS snippet_title

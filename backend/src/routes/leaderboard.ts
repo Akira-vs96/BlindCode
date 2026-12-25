@@ -5,6 +5,31 @@ import { SUPPORTED_LANGUAGES } from '../config/tracks.js';
 
 export const leaderboardRouter = Router();
 
+const LEADERBOARD_CACHE_TTL_MS = 15 * 1000;
+const LEADERBOARD_CACHE_MAX_KEYS = 64;
+
+type LeaderboardPayload = {
+  entries: Array<{
+    rank: number;
+    id: string;
+    username: string;
+    language: string;
+    mode: string;
+    wpm: number;
+    rawWpm: number;
+    accuracy: number;
+    durationMs: number;
+    createdAt: string;
+    isLocal: boolean;
+  }>;
+};
+
+const leaderboardCache = new Map<string, { expiresAt: number; payload: LeaderboardPayload }>();
+
+export function invalidateLeaderboardCache(): void {
+  leaderboardCache.clear();
+}
+
 const leaderboardQuerySchema = z.object({
   language: z.enum(['all', ...SUPPORTED_LANGUAGES]).default('all'),
   mode: z.enum(['all', 'standard', 'blind', 'sudden_death']).default('all'),
@@ -20,6 +45,16 @@ leaderboardRouter.get('/', async (req, res, next) => {
     }
 
     const { language, mode, limit } = parsed.data;
+    const cacheKey = `${language}|${mode}|${limit}`;
+    const now = Date.now();
+    const cached = leaderboardCache.get(cacheKey);
+
+    res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+    if (cached && cached.expiresAt > now) {
+      res.json(cached.payload);
+      return;
+    }
+
     const conditions: string[] = [];
     const params: unknown[] = [];
 
@@ -71,7 +106,7 @@ leaderboardRouter.get('/', async (req, res, next) => {
       params
     );
 
-    res.json({
+    const payload: LeaderboardPayload = {
       entries: rows.map((row, idx) => ({
         rank: idx + 1,
         id: row.id,
@@ -85,7 +120,15 @@ leaderboardRouter.get('/', async (req, res, next) => {
         createdAt: row.created_at,
         isLocal: false,
       })),
-    });
+    };
+
+    if (leaderboardCache.size >= LEADERBOARD_CACHE_MAX_KEYS) {
+      const oldestKey = leaderboardCache.keys().next().value;
+      if (oldestKey) leaderboardCache.delete(oldestKey);
+    }
+    leaderboardCache.set(cacheKey, { expiresAt: now + LEADERBOARD_CACHE_TTL_MS, payload });
+
+    res.json(payload);
   } catch (err) {
     next(err);
   }

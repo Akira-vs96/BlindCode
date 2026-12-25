@@ -1,7 +1,12 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { pool } from '../db/pool.js';
-import { hashPassword, verifyPassword, signAuthToken } from '../security/crypto.js';
+import {
+  DUMMY_PASSWORD_HASH,
+  hashPassword,
+  verifyPassword,
+  signAuthToken,
+} from '../security/crypto.js';
 import {
   optionalAuth,
   setAuthCookie,
@@ -50,12 +55,22 @@ authRouter.post('/register', authRateLimiter, async (req, res, next) => {
     }
 
     const passwordHash = await hashPassword(password);
-    const { rows } = await pool.query<{ id: string; username: string; created_at: string }>(
-      `INSERT INTO users (username, password_hash)
-       VALUES ($1, $2)
-       RETURNING id, username, created_at`,
-      [username, passwordHash]
-    );
+    let rows: Array<{ id: string; username: string; created_at: string }>;
+    try {
+      const insertRes = await pool.query<{ id: string; username: string; created_at: string }>(
+        `INSERT INTO users (username, password_hash)
+         VALUES ($1, $2)
+         RETURNING id, username, created_at`,
+        [username, passwordHash]
+      );
+      rows = insertRes.rows;
+    } catch (insertErr) {
+      if ((insertErr as { code?: string })?.code === '23505') {
+        res.status(409).json({ error: 'Username is already taken' });
+        return;
+      }
+      throw insertErr;
+    }
 
     const user = rows[0];
     const token = signAuthToken({ sub: user.id, username: user.username });
@@ -97,6 +112,8 @@ authRouter.post('/login', authRateLimiter, async (req, res, next) => {
 
     const user = rows[0];
     if (!user) {
+      // Constant-time mitigation against username enumeration via response latency
+      await verifyPassword(password, DUMMY_PASSWORD_HASH);
       res.status(401).json({ error: 'Invalid username or password' });
       return;
     }

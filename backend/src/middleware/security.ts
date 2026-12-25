@@ -23,7 +23,7 @@ export const helmetMiddleware = helmet({
   xFrameOptions: { action: 'deny' },
 });
 
-function isOriginAllowed(origin: string, allowedList: string[]): boolean {
+export function isOriginAllowed(origin: string, allowedList: string[]): boolean {
   for (const pattern of allowedList) {
     if (!pattern.includes('*')) {
       if (origin === pattern) return true;
@@ -63,7 +63,7 @@ export function httpsRedirectMiddleware(req: Request, res: Response, next: NextF
   }
   const proto = req.headers['x-forwarded-proto'];
   const isHttps = req.secure || proto === 'https';
-  if (!isHttps && req.path !== '/api/health') {
+  if (!isHttps && req.path !== '/api/health' && req.path !== '/api/health/ready') {
     const host = req.headers.host;
     if (host) {
       res.redirect(301, `https://${host}${req.originalUrl}`);
@@ -73,11 +73,17 @@ export function httpsRedirectMiddleware(req: Request, res: Response, next: NextF
   next();
 }
 
+export function noStoreMiddleware(_req: Request, res: Response, next: NextFunction): void {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+}
+
 export const generalRateLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 120,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
+  skip: (req) => req.path === '/health' || req.path === '/health/ready',
   message: { error: 'Too many requests. Please slow down.' },
 });
 
