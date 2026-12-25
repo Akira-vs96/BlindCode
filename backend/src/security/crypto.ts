@@ -4,6 +4,21 @@ import { env } from '../config/env.js';
 
 const SCRYPT_KEYLEN = 64;
 const SCRYPT_COST = 16384;
+const MIN_SCRYPT_COST = 1024;
+const MAX_SCRYPT_COST = 131072;
+
+// Valid pre-computed scrypt format dummy hash to equalize login timing when username does not exist
+export const DUMMY_PASSWORD_HASH =
+  `scrypt$${SCRYPT_COST}$00000000000000000000000000000000$${'00'.repeat(SCRYPT_KEYLEN)}`;
+
+function isValidScryptCost(cost: number): boolean {
+  return (
+    Number.isInteger(cost) &&
+    cost >= MIN_SCRYPT_COST &&
+    cost <= MAX_SCRYPT_COST &&
+    (cost & (cost - 1)) === 0
+  );
+}
 
 export async function hashPassword(password: string): Promise<string> {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -17,23 +32,30 @@ export async function hashPassword(password: string): Promise<string> {
 }
 
 export async function verifyPassword(password: string, storedHash: string): Promise<boolean> {
-  const parts = storedHash.split('$');
-  if (parts.length !== 4 || parts[0] !== 'scrypt') return false;
-  const cost = Number(parts[1]);
-  const salt = parts[2];
-  const expectedHex = parts[3];
-  if (!Number.isFinite(cost) || !salt || !expectedHex) return false;
+  try {
+    const parts = storedHash.split('$');
+    if (parts.length !== 4 || parts[0] !== 'scrypt') return false;
+    const cost = Number(parts[1]);
+    const salt = parts[2];
+    const expectedHex = parts[3];
+    if (!isValidScryptCost(cost) || !salt || !expectedHex) return false;
+    if (!/^[0-9a-fA-F]+$/.test(expectedHex) || expectedHex.length !== SCRYPT_KEYLEN * 2) {
+      return false;
+    }
 
-  const derived = await new Promise<Buffer>((resolve, reject) => {
-    crypto.scrypt(password, salt, SCRYPT_KEYLEN, { N: cost }, (err, key) => {
-      if (err) reject(err);
-      else resolve(key);
+    const derived = await new Promise<Buffer>((resolve, reject) => {
+      crypto.scrypt(password, salt, SCRYPT_KEYLEN, { N: cost }, (err, key) => {
+        if (err) reject(err);
+        else resolve(key);
+      });
     });
-  });
 
-  const expectedBuf = Buffer.from(expectedHex, 'hex');
-  if (derived.length !== expectedBuf.length) return false;
-  return crypto.timingSafeEqual(derived, expectedBuf);
+    const expectedBuf = Buffer.from(expectedHex, 'hex');
+    if (derived.length !== expectedBuf.length) return false;
+    return crypto.timingSafeEqual(derived, expectedBuf);
+  } catch {
+    return false;
+  }
 }
 
 export interface AuthTokenPayload {

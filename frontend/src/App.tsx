@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   EyeOff,
   Trophy,
@@ -19,9 +19,8 @@ import {
   saveGuestRun,
 } from './lib/guestStorage';
 import { applyTheme, loadTheme, type ThemeMode } from './lib/theme';
-import { AuthModal } from './components/AuthModal';
-import { LeaderboardPanel } from './components/LeaderboardPanel';
-import { RecordsPanel } from './components/RecordsPanel';
+import { NotFoundView } from './components/NotFoundView';
+import { ServerWakeBanner } from './components/ServerWakeBanner';
 import { TypingArena } from './components/TypingArena';
 import type {
   GameMode,
@@ -33,7 +32,35 @@ import type {
   UserStats,
 } from './types';
 
+const AuthModal = lazy(() =>
+  import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
+);
+const LeaderboardPanel = lazy(() =>
+  import('./components/LeaderboardPanel').then((m) => ({ default: m.LeaderboardPanel }))
+);
+const RecordsPanel = lazy(() =>
+  import('./components/RecordsPanel').then((m) => ({ default: m.RecordsPanel }))
+);
+
 type Tab = 'arena' | 'leaderboard' | 'records';
+type RouteView = Tab | 'not_found';
+
+const PATH_TO_VIEW: Record<string, RouteView> = {
+  '/': 'arena',
+  '/leaderboard': 'leaderboard',
+  '/records': 'records',
+};
+
+const TAB_TO_PATH: Record<Tab, string> = {
+  arena: '/',
+  leaderboard: '/leaderboard',
+  records: '/records',
+};
+
+function getRouteViewFromPath(pathname: string): RouteView {
+  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  return PATH_TO_VIEW[normalized] ?? 'not_found';
+}
 
 const EMPTY_STATS: UserStats = {
   totalRuns: 0,
@@ -42,8 +69,21 @@ const EMPTY_STATS: UserStats = {
   avgAccuracy: 0,
 };
 
+function PanelFallback() {
+  return (
+    <div className="space-y-4 animate-pulse motion-reduce:animate-none" aria-busy="true">
+      <div className="h-20 rounded-2xl border border-slate-300/70 bg-white/70 dark:border-white/[0.06] dark:bg-white/[0.03]" />
+      <div className="h-64 rounded-2xl border border-slate-300/70 bg-white/70 dark:border-white/[0.06] dark:bg-white/[0.03]" />
+    </div>
+  );
+}
+
 export function App() {
-  const [activeTab, setActiveTab] = useState<Tab>('arena');
+  const [routeView, setRouteView] = useState<RouteView>(() =>
+    typeof window !== 'undefined' ? getRouteViewFromPath(window.location.pathname) : 'arena'
+  );
+  const activeTab: Tab | null = routeView === 'not_found' ? null : routeView;
+
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme());
   const [user, setUser] = useState<User | null>(null);
   const [snippets, setSnippets] = useState<Snippet[]>(FALLBACK_SNIPPETS);
@@ -53,6 +93,22 @@ export function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [leaderboardRefreshKey, setLeaderboardRefreshKey] = useState(0);
   const [saveError, setSaveError] = useState<string | null>(null);
+
+  const navigateTab = useCallback((tab: Tab) => {
+    const nextPath = TAB_TO_PATH[tab];
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+    setRouteView(tab);
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setRouteView(getRouteViewFromPath(window.location.pathname));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const toggleTheme = () => {
     const next: ThemeMode = theme === 'dark' ? 'light' : 'dark';
@@ -171,12 +227,14 @@ export function App() {
 
   return (
     <div className="flex min-h-screen flex-col">
+      <ServerWakeBanner />
+
       {/* Top Navigation */}
       <header className="sticky top-0 z-30 border-b border-slate-300/90 bg-white/95 shadow-[0_1px_3px_rgba(15,23,42,0.06)] backdrop-blur-xl dark:border-white/[0.07] dark:bg-[#080b11]/80 dark:shadow-none">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
           <button
             type="button"
-            onClick={() => setActiveTab('arena')}
+            onClick={() => navigateTab('arena')}
             className="group flex items-center gap-2.5 text-left transition hover:opacity-90"
           >
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-700 ring-1 ring-emerald-500/35 dark:text-emerald-400">
@@ -190,7 +248,7 @@ export function App() {
           <nav className="flex items-center gap-1 rounded-xl bg-slate-200/80 p-1 ring-1 ring-slate-300/80 dark:bg-white/[0.04] dark:ring-white/[0.07]">
             <button
               type="button"
-              onClick={() => setActiveTab('arena')}
+              onClick={() => navigateTab('arena')}
               className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                 activeTab === 'arena'
                   ? 'bg-white text-emerald-700 shadow-sm ring-1 ring-slate-300/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-0'
@@ -202,7 +260,7 @@ export function App() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('leaderboard')}
+              onClick={() => navigateTab('leaderboard')}
               className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                 activeTab === 'leaderboard'
                   ? 'bg-white text-emerald-700 shadow-sm ring-1 ring-slate-300/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-0'
@@ -214,7 +272,7 @@ export function App() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('records')}
+              onClick={() => navigateTab('records')}
               className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                 activeTab === 'records'
                   ? 'bg-white text-emerald-700 shadow-sm ring-1 ring-slate-300/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-0'
@@ -288,7 +346,7 @@ export function App() {
           </div>
         )}
 
-        {activeTab === 'arena' && (
+        {routeView === 'arena' && (
           <TypingArena
             snippets={snippets}
             user={user}
@@ -298,22 +356,31 @@ export function App() {
           />
         )}
 
-        {activeTab === 'leaderboard' && (
-          <LeaderboardPanel
-            user={user}
-            guestRuns={guestRuns}
-            refreshKey={leaderboardRefreshKey}
-          />
+        {routeView === 'leaderboard' && (
+          <Suspense fallback={<PanelFallback />}>
+            <LeaderboardPanel
+              user={user}
+              guestRuns={guestRuns}
+              refreshKey={leaderboardRefreshKey}
+            />
+          </Suspense>
         )}
 
-        {activeTab === 'records' && (
-          <RecordsPanel
-            user={user}
-            stats={displayedStats}
-            runs={displayedRuns}
-            onClearLocal={handleClearLocal}
-            onOpenAuth={() => setAuthModalOpen(true)}
-          />
+        {routeView === 'records' && (
+          <Suspense fallback={<PanelFallback />}>
+            <RecordsPanel
+              user={user}
+              stats={displayedStats}
+              runs={displayedRuns}
+              onClearLocal={handleClearLocal}
+              onOpenAuth={() => setAuthModalOpen(true)}
+              onStartTraining={() => navigateTab('arena')}
+            />
+          </Suspense>
+        )}
+
+        {routeView === 'not_found' && (
+          <NotFoundView onGoHome={() => navigateTab('arena')} />
         )}
       </main>
 
@@ -330,13 +397,15 @@ export function App() {
       </footer>
 
       {authModalOpen && (
-        <AuthModal
-          onClose={() => setAuthModalOpen(false)}
-          onSuccess={(loggedInUser) => {
-            setUser(loggedInUser);
-            setLeaderboardRefreshKey((k) => k + 1);
-          }}
-        />
+        <Suspense fallback={null}>
+          <AuthModal
+            onClose={() => setAuthModalOpen(false)}
+            onSuccess={(loggedInUser) => {
+              setUser(loggedInUser);
+              setLeaderboardRefreshKey((k) => k + 1);
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

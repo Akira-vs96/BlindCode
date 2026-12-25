@@ -36,11 +36,12 @@ jobs:
         with:
           node-version: 20
 
-      - name: Install & build backend
+      - name: Install, test & build backend
         working-directory: backend
         run: |
-          npm install
+          npm ci
           npm run typecheck
+          npm test
           npm run build
 
       - name: Run PostgreSQL migrations & API smoke test
@@ -66,7 +67,8 @@ jobs:
             sleep 1
           done
 
-          curl -fsS http://localhost:4000/api/health | grep -q '"database":"connected"'
+          curl -fsS http://localhost:4000/api/health | grep -q '"status":"ok"'
+          curl -fsS http://localhost:4000/api/health/ready | grep -q '"database":"connected"'
           curl -fsS http://localhost:4000/api/snippets | grep -q '"snippets"'
 
           GUEST_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST http://localhost:4000/api/runs \
@@ -74,11 +76,13 @@ jobs:
             -d '{"language":"js","mode":"standard","durationMs":10000,"charsCorrect":50,"charsIncorrect":2}')
           test "$GUEST_STATUS" = "401"
 
-      - name: Install & build frontend
+      - name: Install, lint, test & build frontend
         working-directory: frontend
         run: |
-          npm install
+          npm ci
+          npm run lint
           npm run typecheck
+          npm test
           npm run build
 
       - name: Build Docker images

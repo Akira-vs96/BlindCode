@@ -6,7 +6,7 @@ ARG VITE_API_URL=/api
 ENV VITE_API_URL=$VITE_API_URL
 
 COPY package.json package-lock.json* ./
-RUN npm install
+RUN npm ci
 
 COPY index.html tsconfig.json vite.config.ts tailwind.config.js postcss.config.js ./
 COPY src ./src

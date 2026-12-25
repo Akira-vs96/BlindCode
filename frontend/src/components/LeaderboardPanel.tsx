@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Trophy, RefreshCw, Sparkles, Cloud, HardDrive } from 'lucide-react';
 import { api } from '../lib/api';
 import { getBestGuestRun } from '../lib/guestStorage';
@@ -25,24 +25,32 @@ export function LeaderboardPanel({ user, guestRuns, refreshKey }: LeaderboardPan
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
 
-  async function fetchBoard() {
+  const fetchBoard = useCallback(async () => {
+    const currentReqId = ++requestIdRef.current;
     setLoading(true);
     setError(null);
     try {
       const data = await api.getLeaderboard(language, mode);
-      setEntries(data.entries);
+      if (requestIdRef.current === currentReqId) {
+        setEntries(data.entries);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось загрузить таблицу рекордов');
-      setEntries([]);
+      if (requestIdRef.current === currentReqId) {
+        setError(err instanceof Error ? err.message : 'Не удалось загрузить таблицу рекордов');
+        setEntries([]);
+      }
     } finally {
-      setLoading(false);
+      if (requestIdRef.current === currentReqId) {
+        setLoading(false);
+      }
     }
-  }
+  }, [language, mode]);
 
   useEffect(() => {
-    fetchBoard();
-  }, [language, mode, refreshKey]);
+    void fetchBoard();
+  }, [fetchBoard, refreshKey]);
 
   // If playing as guest, virtually merge local best run into the leaderboard view (never sent to DB!)
   const mergedEntries: LeaderboardEntry[] = (() => {
@@ -167,15 +175,33 @@ export function LeaderboardPanel({ user, guestRuns, refreshKey }: LeaderboardPan
             </thead>
             <tbody className="divide-y divide-slate-200/70 font-mono text-xs tabular-nums dark:divide-white/[0.06]">
               {loading && mergedEntries.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center font-sans text-slate-500 dark:text-slate-400">
-                    Загрузка рекордов...
-                  </td>
-                </tr>
+                Array.from({ length: 4 }).map((_, idx) => (
+                  <tr key={idx} className="animate-pulse motion-reduce:animate-none">
+                    <td className="px-4 py-3.5"><div className="h-4 w-6 rounded bg-slate-200 dark:bg-white/[0.08]" /></td>
+                    <td className="px-4 py-3.5"><div className="h-4 w-28 rounded bg-slate-200 dark:bg-white/[0.08]" /></td>
+                    <td className="px-4 py-3.5"><div className="h-4 w-20 rounded bg-slate-200 dark:bg-white/[0.08]" /></td>
+                    <td className="px-4 py-3.5"><div className="h-4 w-16 rounded bg-slate-200 dark:bg-white/[0.08]" /></td>
+                    <td className="px-4 py-3.5 text-right"><div className="ml-auto h-4 w-10 rounded bg-slate-200 dark:bg-white/[0.08]" /></td>
+                    <td className="px-4 py-3.5 text-right"><div className="ml-auto h-4 w-12 rounded bg-slate-200 dark:bg-white/[0.08]" /></td>
+                    <td className="px-4 py-3.5 text-right"><div className="ml-auto h-4 w-14 rounded bg-slate-200 dark:bg-white/[0.08]" /></td>
+                  </tr>
+                ))
               ) : mergedEntries.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-4 py-10 text-center font-sans text-slate-500 dark:text-slate-400">
-                    Пока нет рекордов для выбранного фильтра. Станьте первым!
+                    <p>Пока нет рекордов для выбранного фильтра. Станьте первым!</p>
+                    {(language !== 'all' || mode !== 'all') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLanguage('all');
+                          setMode('all');
+                        }}
+                        className="mt-3 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 transition hover:bg-slate-50 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/[0.08]"
+                      >
+                        Сбросить фильтры
+                      </button>
+                    )}
                   </td>
                 </tr>
               ) : (

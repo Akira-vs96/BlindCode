@@ -10,8 +10,8 @@ export const pool = new Pool({
         rejectUnauthorized: true,
       }
     : false,
-  max: 10,
-  idleTimeoutMillis: 30_000,
+  max: 5,
+  idleTimeoutMillis: 20_000,
   connectionTimeoutMillis: 10_000,
   statement_timeout: 15_000,
 });
