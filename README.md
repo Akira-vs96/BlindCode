@@ -1,6 +1,6 @@
 # BlindCode — Тренажёр слепой печати и скорости кода
 
-**BlindCode** — интерактивный тренажёр слепой печати на реальных сниппетах кода (**JavaScript**, **PHP**, **PostgreSQL**) и обычного текста с телеметрией WPM, точностью, серией попаданий, режимом **Blind** (скрытый ввод) и **Sudden Death** (до первой ошибки).
+**BlindCode** — интерактивный тренажёр слепой печати на реальных сниппетах кода, UI, БД и текста (**18 треков**, **648 уроков** на Python, JS/TS, PHP, Go, Java, C#, Rust, React, HTML, CSS, SQL, MySQL, MongoDB, Redis, EN/RU/KZ) с телеметрией WPM, точностью, серией попаданий, режимом **Blind** (скрытый ввод) и **Sudden Death** (до первой ошибки).
 
 ---
 
@@ -56,7 +56,39 @@
      - `CORS_ORIGIN` = URL вашего фронтенда (например, `https://blindcode-web.onrender.com`)
    - В `blindcode-web`:
      - `API_UPSTREAM` = URL вашего бэкенда (например, `https://blindcode-api.onrender.com`)
-4. После деплоя проверьте `https://<your-web>.onrender.com/api/health` — ответ должен быть `{"status":"ok","database":"connected"}`.
+4. После деплоя проверьте:
+   - Liveness (не будит Neon): `https://<your-web>.onrender.com/api/health` → `{"status":"ok"}`
+   - Readiness (проверка БД): `https://<your-web>.onrender.com/api/health/ready` → `{"status":"ok","database":"connected"}`
+
+---
+
+## Оптимизации под Free Tier (Render / Neon)
+
+- **Лёгкий `/api/health`** не делает запрос к PostgreSQL, чтобы Render healthcheck не держал Neon активным 24/7.
+- **Neon connection pooling & кэш:** пул ограничен (`max: 5`, `idleTimeoutMillis: 20_000`), статический эндпоинт `/api/snippets` кэшируется в памяти (10 мин) с `Cache-Control: public, max-age=600`, лидерборд — на 15 с с мгновенной инвалидацией при новом рекорде. Добавлены индексы (миграция `015_audit_indexes.sql`).
+- **Устойчивый фронтенд:** при ответе API дольше 2.5 с показывается баннер пробуждения сервера; запросы `502`/`503`/`504` автоматически повторяются с задержкой; тяжёлые модалки и графики вынесены в lazy-чанки (`React.lazy` + `manualChunks`), добавлены `ErrorBoundary` и страница `404`.
+- **Nginx & кэширование статики:** `proxy_read_timeout 65s` для холодных стартов Render, `gzip`, `Cache-Control: public, max-age=31536000, immutable` для `/assets/` и `no-cache` для `/index.html`.
+
+---
+
+## Проверки и тесты
+
+### Backend
+```bash
+cd backend
+npm run typecheck
+npm test
+npm run build
+```
+
+### Frontend
+```bash
+cd frontend
+npm run lint
+npm run typecheck
+npm test
+npm run build
+```
 
 ---
 

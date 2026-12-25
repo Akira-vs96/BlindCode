@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Volume2, VolumeX, Check, AlertCircle, X, Sliders } from 'lucide-react';
 import {
   HIT_SOUND_OPTIONS,
@@ -27,8 +28,19 @@ export function SoundSettingsModal({ prefs, onChange, onClose }: SoundSettingsMo
     playKeySound('miss', next);
   }
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Настройка звуков клавиатуры"
       onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
     >

@@ -8,6 +8,7 @@ interface RecordsPanelProps {
   runs: TypingRun[];
   onClearLocal: () => void;
   onOpenAuth: () => void;
+  onStartTraining?: () => void;
 }
 
 export function RecordsPanel({
@@ -16,6 +17,7 @@ export function RecordsPanel({
   runs,
   onClearLocal,
   onOpenAuth,
+  onStartTraining,
 }: RecordsPanelProps) {
   return (
     <div className="space-y-5">
@@ -119,7 +121,16 @@ export function RecordsPanel({
               {runs.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-10 text-center font-sans text-slate-500 dark:text-slate-400">
-                    Завершите забег на любом языке — ваш персональный рекорд появится здесь!
+                    <p>Завершите забег на любом языке — ваш персональный рекорд появится здесь!</p>
+                    {onStartTraining && (
+                      <button
+                        type="button"
+                        onClick={onStartTraining}
+                        className="mt-3 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-600 dark:text-obsidian-950 dark:hover:bg-emerald-400"
+                      >
+                        Начать тренировку
+                      </button>
+                    )}
                   </td>
                 </tr>
               ) : (

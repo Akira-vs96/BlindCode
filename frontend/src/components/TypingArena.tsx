@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -41,10 +41,18 @@ import {
   getTrackMeta,
   inferLengthTier,
 } from '../lib/tracks';
-import { SoundSettingsModal } from './SoundSettingsModal';
-import { SyllabusModal } from './SyllabusModal';
-import { TrackPickerModal } from './TrackPickerModal';
-import { WpmChart } from './WpmChart';
+const SoundSettingsModal = lazy(() =>
+  import('./SoundSettingsModal').then((m) => ({ default: m.SoundSettingsModal }))
+);
+const SyllabusModal = lazy(() =>
+  import('./SyllabusModal').then((m) => ({ default: m.SyllabusModal }))
+);
+const TrackPickerModal = lazy(() =>
+  import('./TrackPickerModal').then((m) => ({ default: m.TrackPickerModal }))
+);
+const WpmChart = lazy(() =>
+  import('./WpmChart').then((m) => ({ default: m.WpmChart }))
+);
 import type {
   Category,
   Difficulty,
@@ -150,7 +158,6 @@ export function TypingArena({
   const [charsCorrect, setCharsCorrect] = useState(0);
   const [charsIncorrect, setCharsIncorrect] = useState(0);
   const [streak, setStreak] = useState(0);
-  const [maxStreak, setMaxStreak] = useState(0);
   const [startTime, setStartTime] = useState<number | null>(null);
   const [endTime, setEndTime] = useState<number | null>(null);
   const [nowTick, setNowTick] = useState<number>(Date.now());
@@ -229,7 +236,6 @@ export function TypingArena({
       setCharsCorrect(0);
       setCharsIncorrect(0);
       setStreak(0);
-      setMaxStreak(0);
       setStartTime(null);
       setEndTime(null);
       setWpmHistory([]);
@@ -449,7 +455,6 @@ export function TypingArena({
         setCursor(nextCursor);
         setCharsCorrect(nextCorrect);
         setStreak(nextStreak);
-        setMaxStreak((prev) => Math.max(prev, nextStreak));
         setLayoutWarning(null);
         playKeySound('hit', soundPrefs);
 
@@ -519,7 +524,6 @@ export function TypingArena({
         setCursor(nextCursor);
         setCharsCorrect(nextCorrect);
         setStreak(nextStreak);
-        setMaxStreak((prev) => Math.max(prev, nextStreak));
         playKeySound('hit', soundPrefs);
 
         if (nextCursor >= target.length) {
@@ -1273,7 +1277,9 @@ export function TypingArena({
             </div>
           )}
 
-          <WpmChart points={wpmHistory} />
+          <Suspense fallback={<div className="h-24 rounded-xl bg-slate-100 dark:bg-white/[0.03]" />}>
+            <WpmChart points={wpmHistory} />
+          </Suspense>
 
           <div className="flex flex-wrap justify-end gap-2">
             <button
@@ -1307,38 +1313,48 @@ export function TypingArena({
       )}
 
       {soundModalOpen && (
-        <SoundSettingsModal
-          prefs={soundPrefs}
-          onChange={updateSoundPrefs}
-          onClose={() => setSoundModalOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <SoundSettingsModal
+            prefs={soundPrefs}
+            onChange={updateSoundPrefs}
+            onClose={() => setSoundModalOpen(false)}
+          />
+        </Suspense>
       )}
 
-      <TrackPickerModal
-        open={trackPickerOpen}
-        onClose={() => setTrackPickerOpen(false)}
-        activeCategory={category}
-        activeLanguage={language}
-        snippets={snippets}
-        completedSlugs={completedSlugs}
-        onSelectTrack={handleSelectTrack}
-      />
+      {trackPickerOpen && (
+        <Suspense fallback={null}>
+          <TrackPickerModal
+            open={trackPickerOpen}
+            onClose={() => setTrackPickerOpen(false)}
+            activeCategory={category}
+            activeLanguage={language}
+            snippets={snippets}
+            completedSlugs={completedSlugs}
+            onSelectTrack={handleSelectTrack}
+          />
+        </Suspense>
+      )}
 
-      <SyllabusModal
-        open={syllabusOpen}
-        onClose={() => setSyllabusOpen(false)}
-        trackLabel={trackMeta.label}
-        trackDescription={trackMeta.hint}
-        snippets={allTrackSnippets}
-        currentSlug={currentSnippet?.slug ?? ''}
-        completedSlugs={completedSlugs}
-        onSelectLesson={(slug) => {
-          setDifficulty('all');
-          setLengthFilter('all');
-          const nextIdx = allTrackSnippets.findIndex((s) => s.slug === slug);
-          setSnippetIdx(nextIdx >= 0 ? nextIdx : 0);
-        }}
-      />
+      {syllabusOpen && (
+        <Suspense fallback={null}>
+          <SyllabusModal
+            open={syllabusOpen}
+            onClose={() => setSyllabusOpen(false)}
+            trackLabel={trackMeta.label}
+            trackDescription={trackMeta.hint}
+            snippets={allTrackSnippets}
+            currentSlug={currentSnippet?.slug ?? ''}
+            completedSlugs={completedSlugs}
+            onSelectLesson={(slug) => {
+              setDifficulty('all');
+              setLengthFilter('all');
+              const nextIdx = allTrackSnippets.findIndex((s) => s.slug === slug);
+              setSnippetIdx(nextIdx >= 0 ? nextIdx : 0);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
