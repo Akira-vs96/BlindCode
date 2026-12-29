@@ -7,6 +7,7 @@ import {
   corsMiddleware,
   httpsRedirectMiddleware,
   generalRateLimiter,
+  healthReadyRateLimiter,
   noStoreMiddleware,
 } from './middleware/security.js';
 import { authRouter } from './routes/auth.js';
@@ -38,8 +39,8 @@ export function createApp() {
     });
   });
 
-  // Readiness probe verifying PostgreSQL connectivity
-  app.get('/api/health/ready', async (_req, res) => {
+  // Readiness probe verifying PostgreSQL connectivity (rate-limited to avoid waking Neon)
+  app.get('/api/health/ready', healthReadyRateLimiter, async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const dbOk = await checkDatabaseHealth();
     res.status(dbOk ? 200 : 503).json({
