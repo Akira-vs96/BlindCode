@@ -1,3 +1,5 @@
+# FinOps note: Both services use plan: free and share Render's 750 free instance-hours/month pool.
+# Consider moving blindcode-web to a static host (e.g. Cloudflare Pages) if free-tier hours run tight.
 services:
   - type: web
     name: blindcode-api
